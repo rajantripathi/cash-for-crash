@@ -1,4 +1,4 @@
-# Ghost Network: Graph-Based Insurance Fraud Detection
+# Cash for Crash: Graph-Based Insurance Fraud Detection
 
 A modern fraud detection system using Graph Neural Networks (GNNs), RAG-powered explainability, and multi-agent investigation workflow.
 
