@@ -1,0 +1,86 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environment
+venv/
+ENV/
+env/
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.hypothesis/
+*.cover
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# Data files (large/generated)
+data/raw/*.json
+data/processed/*.json
+data/processed/*.csv
+checkpoints/*.pt
+checkpoints/*.pth
+logs/*.log
+*.log
+
+# Environment variables
+.env
+.env.local
+
+# Model files
+models/gnn/checkpoints/
+runs/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.env.local
+frontend/build/
+
+# Temporary files
+*.tmp
+*.temp
+.cache/
+
+# Memory
+.memory/
+*.pickle
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Users directory (accidentally committed)
+Users/
