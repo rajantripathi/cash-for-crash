@@ -130,6 +130,78 @@ docker-compose up jupyter
 # Open http://localhost:8888
 ```
 
+## HPC Training
+
+Use the supercomputer for training only. Keep API and frontend development local.
+
+```bash
+# 1. Upload repo and processed data to the cluster
+bash scripts/isambard/deploy.sh
+REMOTE_HOST=user@cluster bash scripts/isambard/upload_data.sh \
+  data/processed/training_claims.json \
+  '$SCRATCH/ghost-network/data/processed'
+
+# 2. On the cluster, create the training-only environment
+cd $SCRATCH/ghost-network/repo
+bash scripts/isambard/setup_env.sh
+
+# 3. Submit a single-GPU baseline run
+sbatch slurm/train_gpu.slurm
+
+# 4. Submit single-node multi-GPU training
+sbatch slurm/train_multi_gpu.slurm
+```
+
+Standardized Slurm environment variables:
+
+- `DATA_PATH` - shared dataset path on cluster storage
+- `RUN_DIR` - unique run directory
+- `CHECKPOINT_DIR` - checkpoint output directory
+- `LOG_DIR` - TensorBoard and training logs
+- `MODEL_TYPE` - defaults to `graphsage`
+- `PRESET` - defaults to `large`
+- `NUM_EPOCHS` - defaults to `200`
+- `BATCH_SIZE` - defaults to `64`
+- `NUM_WORKERS` - defaults to `8`
+
+Each run stores artifacts outside the repo checkout under the run directory and keeps:
+
+- `best_model.pt`
+- `final_model.pt`
+- `training_result.json`
+- TensorBoard logs
+- `stdout.log` and `stderr.log`
+
+## Building Training Data
+
+For insurer warehouse exports, first map the joined claim extract into the
+repo training schema before sending it to the VM or cluster.
+
+```bash
+python scripts/build_training_corpus.py \
+  --input data/raw/insurer_joined_claims.json \
+  --mapping-config context/insurer_mapping_config.example.json \
+  --output data/processed/training_claims.json \
+  --summary-output data/processed/training_claims_summary.json
+```
+
+Reference material:
+
+- [insurer_training_mapping.md](/Users/Freelance%20Project/cash%20for%20crash/context/insurer_training_mapping.md)
+- [insurer_mapping_config.example.json](/Users/Freelance%20Project/cash%20for%20crash/context/insurer_mapping_config.example.json)
+
+## Training
+
+### Local Training
+
+```bash
+# Quick test
+python train_model.py --data_path data/raw/claims.json --preset quick_test
+
+# Full training
+python train_model.py --data_path data/raw/claims.json --preset medium --model_type graphsage
+```
+
 ## License
 
 MIT

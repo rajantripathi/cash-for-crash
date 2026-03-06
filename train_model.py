@@ -8,8 +8,11 @@ Can be run directly: python train_model.py --data_path path/to/data.json
 
 import argparse
 import logging
+import os
 import sys
 from pathlib import Path
+
+import torch.distributed as dist
 
 # Add project root to path
 project_root = Path(__file__).parent
@@ -22,10 +25,7 @@ from models.gnn.config import ModelConfig, TrainingConfig, ModelType, create_con
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.StreamHandler(),
-        logging.FileHandler('training.log')
-    ]
+    handlers=[logging.StreamHandler()],
 )
 
 logger = logging.getLogger(__name__)
@@ -218,6 +218,24 @@ Available presets:
         help="Enable TensorBoard logging"
     )
     parser.add_argument(
+        "--run_name",
+        type=str,
+        default=None,
+        help="Optional run name used for artifact and TensorBoard subdirectories"
+    )
+    parser.add_argument(
+        "--distributed_backend",
+        type=str,
+        default="nccl",
+        help="Distributed backend to use under torchrun"
+    )
+    parser.add_argument(
+        "--master_port",
+        type=int,
+        default=29500,
+        help="Distributed master port for single-node multi-GPU launches"
+    )
+    parser.add_argument(
         "--verbose",
         action="store_true",
         help="Enable verbose logging"
@@ -229,6 +247,16 @@ Available presets:
 def main():
     """Main training function."""
     args = parse_arguments()
+    rank = int(os.environ.get("RANK", "0"))
+
+    if rank == 0:
+        os.makedirs(args.log_dir, exist_ok=True)
+        log_filename = f"{args.run_name or 'training'}-rank{rank}.log"
+        file_handler = logging.FileHandler(Path(args.log_dir) / log_filename)
+        file_handler.setFormatter(
+            logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+        )
+        logging.getLogger().addHandler(file_handler)
 
     # Set logging level
     if args.verbose:
@@ -278,8 +306,15 @@ def main():
         training_config.checkpoint_dir = args.checkpoint_dir
     if args.log_dir:
         training_config.log_dir = args.log_dir
+    if args.run_name:
+        training_config.run_name = args.run_name
+    if args.distributed_backend:
+        training_config.distributed_backend = args.distributed_backend
+    if args.master_port:
+        training_config.master_port = args.master_port
     if args.random_seed:
         training_config.random_seed = args.random_seed
+    training_config.enable_implicit_links = args.enable_implicit_links
 
     # Apply paths
     training_config.train_data_path = args.data_path
@@ -329,24 +364,25 @@ def main():
         result = trainer.train()
 
         # Print results
-        logger.info("")
-        logger.info("=" * 60)
-        logger.info("Training Complete!")
-        logger.info("=" * 60)
-        logger.info(f"Best epoch: {result.best_epoch}")
-        logger.info(f"Best validation loss: {result.best_val_score:.4f}")
-        logger.info(f"Total training time: {result.total_training_time:.1f}s")
-        logger.info("")
-        logger.info("Final Metrics:")
-        logger.info(f"  Train F1: {result.final_train_metrics['f1']:.4f}")
-        logger.info(f"  Train AUC: {result.final_train_metrics['auc']:.4f}")
-        logger.info(f"  Val F1: {result.final_val_metrics['f1']:.4f}")
-        logger.info(f"  Val AUC: {result.final_val_metrics['auc']:.4f}")
-        logger.info(f"  Test F1: {result.test_metrics['f1']:.4f}")
-        logger.info(f"  Test AUC: {result.test_metrics['auc']:.4f}")
-        logger.info("")
-        logger.info(f"Model saved to: {result.checkpoint_path}")
-        logger.info(f"Training result saved to: {result.checkpoint_path.replace('.pt', '_result.json')}")
+        if trainer.is_main_process:
+            logger.info("")
+            logger.info("=" * 60)
+            logger.info("Training Complete!")
+            logger.info("=" * 60)
+            logger.info(f"Best epoch: {result.best_epoch}")
+            logger.info(f"Best validation loss: {result.best_val_score:.4f}")
+            logger.info(f"Total training time: {result.total_training_time:.1f}s")
+            logger.info("")
+            logger.info("Final Metrics:")
+            logger.info(f"  Train F1: {result.final_train_metrics['f1']:.4f}")
+            logger.info(f"  Train AUC: {result.final_train_metrics['auc']:.4f}")
+            logger.info(f"  Val F1: {result.final_val_metrics['f1']:.4f}")
+            logger.info(f"  Val AUC: {result.final_val_metrics['auc']:.4f}")
+            logger.info(f"  Test F1: {result.test_metrics['f1']:.4f}")
+            logger.info(f"  Test AUC: {result.test_metrics['auc']:.4f}")
+            logger.info("")
+            logger.info(f"Model saved to: {result.checkpoint_path}")
+            logger.info(f"Training result saved to: {result.checkpoint_path.replace('.pt', '_result.json')}")
 
         return 0
 
@@ -356,6 +392,9 @@ def main():
     except Exception as e:
         logger.exception(f"Training failed: {e}")
         return 1
+    finally:
+        if 'trainer' in locals() and trainer.is_distributed and dist.is_initialized():
+            dist.destroy_process_group()
 
 
 if __name__ == "__main__":

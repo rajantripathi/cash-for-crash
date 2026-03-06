@@ -7,7 +7,6 @@ Provides end-to-end training pipeline for fraud detection models.
 import logging
 import os
 import time
-from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple, Union
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -16,8 +15,10 @@ import json
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.distributed as dist
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import _LRScheduler
+from torch.nn.parallel import DistributedDataParallel
 from torch_geometric.data import Data
 from torch_geometric.loader import NeighborLoader
 
@@ -150,14 +151,44 @@ class GNNTrainer:
         self.model_config = model_config
         self.training_config = training_config
         self.data_module = data_module
+        self.rank = int(os.environ.get("RANK", "0"))
+        self.local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+        self.world_size = int(os.environ.get("WORLD_SIZE", "1"))
+        self.is_distributed = self.world_size > 1
+        self.is_main_process = self.rank == 0
+
+        if self.is_distributed and not dist.is_initialized():
+            backend = self.training_config.distributed_backend
+            if backend == "nccl" and not torch.cuda.is_available():
+                backend = "gloo"
+            dist.init_process_group(backend=backend)
 
         # Set device
-        self.device = training_config.get_device()
-        logger.info(f"Using device: {self.device}")
+        if self.is_distributed:
+            if torch.cuda.is_available():
+                torch.cuda.set_device(self.local_rank)
+                self.device = f"cuda:{self.local_rank}"
+            else:
+                self.device = "cpu"
+        else:
+            self.device = training_config.get_device()
+
+        if not self.is_main_process:
+            logging.getLogger().setLevel(logging.WARNING)
+        logger.info(
+            "Using device: %s (rank=%s, local_rank=%s, world_size=%s)",
+            self.device,
+            self.rank,
+            self.local_rank,
+            self.world_size,
+        )
 
         # Set random seed
-        torch.manual_seed(training_config.random_seed)
-        np.random.seed(training_config.random_seed)
+        process_seed = training_config.random_seed + self.rank
+        torch.manual_seed(process_seed)
+        np.random.seed(process_seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(process_seed)
 
         # Create directories
         os.makedirs(training_config.checkpoint_dir, exist_ok=True)
@@ -178,13 +209,11 @@ class GNNTrainer:
 
         # TensorBoard writer
         self.writer = None
-        if training_config.use_tensorboard:
+        if training_config.use_tensorboard and self.is_main_process:
             try:
                 from torch.utils.tensorboard import SummaryWriter
-                log_path = os.path.join(
-                    training_config.log_dir,
-                    f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-                )
+                run_name = training_config.run_name or f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+                log_path = os.path.join(training_config.log_dir, run_name)
                 self.writer = SummaryWriter(log_path)
                 logger.info(f"TensorBoard logging to {log_path}")
             except ImportError:
@@ -233,20 +262,21 @@ class GNNTrainer:
     def _get_hetero_metadata(self) -> Tuple[List[str], List[Tuple[str, str, str]]]:
         """Get metadata for heterogeneous graph."""
         # Get node and edge types from the graph
-        graph = self.data_module.graph_builder.graph
+        hetero_graph = self.data_module.graph_builder.graph
+        graph = hetero_graph.graph
 
         # Collect node types
         node_types = set()
         edge_types = set()
 
         for node, node_data in graph.nodes(data=True):
-            node_type = node_data.get('type', NodeType.CLAIM.value)
+            node_type = node_data.get('node_type', NodeType.CLAIM.value)
             node_types.add(node_type)
 
         for src, dst, edge_data in graph.edges(data=True):
-            edge_type = edge_data.get('type', 'connected_to')
-            src_type = graph.nodes[src].get('type', NodeType.CLAIM.value)
-            dst_type = graph.nodes[dst].get('type', NodeType.CLAIM.value)
+            edge_type = edge_data.get('edge_type', 'connected_to')
+            src_type = graph.nodes[src].get('node_type', NodeType.CLAIM.value)
+            dst_type = graph.nodes[dst].get('node_type', NodeType.CLAIM.value)
             edge_types.add((src_type, edge_type, dst_type))
 
         return (list(node_types), list(edge_types))
@@ -309,6 +339,63 @@ class GNNTrainer:
         else:
             return None
 
+    def _shard_node_indices(self, node_indices: List[int]) -> List[int]:
+        """Shard claim node indices across ranks for distributed training."""
+        if not self.is_distributed:
+            return node_indices
+        return node_indices[self.rank :: self.world_size]
+
+    def _build_label_lookup(self, split: str) -> Dict[int, int]:
+        """Map graph node indices to fraud labels for a split."""
+        claim_node_indices = self.data_module.get_claim_node_indices(split)
+        labels = self.data_module.get_labels(split).tolist()
+        return {
+            node_idx: int(label)
+            for node_idx, label in zip(claim_node_indices, labels)
+        }
+
+    def _reduce_average(self, value: float, count: int) -> float:
+        """Average a scalar across distributed ranks using counts."""
+        if not self.is_distributed:
+            return value / max(count, 1)
+
+        tensor = torch.tensor(
+            [value, float(count)],
+            dtype=torch.float64,
+            device=self.device if "cuda" in str(self.device) else "cpu",
+        )
+        dist.all_reduce(tensor, op=dist.ReduceOp.SUM)
+        total_count = max(tensor[1].item(), 1.0)
+        return tensor[0].item() / total_count
+
+    def _gather_numpy_array(self, values: np.ndarray) -> np.ndarray:
+        """Gather a numpy array from all ranks."""
+        if not self.is_distributed:
+            return values
+
+        gathered: List[Optional[np.ndarray]] = [None] * self.world_size
+        dist.all_gather_object(gathered, values)
+        valid_arrays = [arr for arr in gathered if arr is not None and len(arr) > 0]
+        if not valid_arrays:
+            return np.array([])
+        return np.concatenate(valid_arrays)
+
+    def _main_process_log(self, message: str) -> None:
+        """Log only from rank 0."""
+        if self.is_main_process:
+            logger.info(message)
+
+    def _distributed_barrier(self) -> None:
+        """Synchronize distributed workers when active."""
+        if self.is_distributed:
+            dist.barrier()
+
+    def _checkpoint_path(self, filename: str) -> str:
+        """Resolve checkpoint filename or path."""
+        if os.path.isabs(filename) or os.path.dirname(filename):
+            return filename
+        return os.path.join(self.training_config.checkpoint_dir, filename)
+
     def prepare_data(self, data_path: Optional[str] = None):
         """
         Prepare data for training.
@@ -326,7 +413,7 @@ class GNNTrainer:
                 train_ratio=self.training_config.train_ratio,
                 val_ratio=0.15,  # Fixed 15% for validation
                 random_seed=self.training_config.random_seed,
-                enable_implicit_links=True,
+                enable_implicit_links=self.training_config.enable_implicit_links,
                 max_graph_size=self.training_config.max_graph_size,
             )
 
@@ -338,14 +425,15 @@ class GNNTrainer:
             raise RuntimeError("Must call prepare_data() before setup()")
 
         # Create model
-        self.model = self._create_model()
+        self.model = self._create_model().to(self.device)
         logger.info(f"Model parameters: {sum(p.numel() for p in self.model.parameters()):,}")
 
         # Create optimizer
         self.optimizer = self._create_optimizer(self.model)
 
         # Create scheduler
-        num_steps = len(self.data_module.train_indices) // self.training_config.batch_size
+        local_train_claims = len(self._shard_node_indices(self.data_module.get_claim_node_indices("train")))
+        num_steps = max(local_train_claims // self.training_config.batch_size, 1)
         self.scheduler = self._create_scheduler(self.optimizer, num_steps)
 
         # Create wrapper
@@ -355,6 +443,14 @@ class GNNTrainer:
             learning_rate=self.training_config.learning_rate,
             weight_decay=self.training_config.weight_decay
         )
+
+        if self.is_distributed:
+            device_ids = [self.local_rank] if "cuda" in str(self.device) else None
+            self.model = DistributedDataParallel(
+                self.model,
+                device_ids=device_ids,
+                output_device=self.local_rank if device_ids else None,
+            )
 
         logger.info("Setup complete")
 
@@ -372,15 +468,19 @@ class GNNTrainer:
 
         # Get data
         data = self.data_module.get_pytorch_data(feature_dim=self.model_config.feature_dim)
-        claim_mask = self.data_module.get_claim_mask("train")
-        labels = self.data_module.get_labels("train").to(self.device)
+        claim_node_indices = self._shard_node_indices(
+            self.data_module.get_claim_node_indices("train")
+        )
+        if not claim_node_indices:
+            raise RuntimeError("No training claim nodes assigned to this rank")
+        label_lookup = self._build_label_lookup("train")
 
         # Create data loader
         loader = NeighborLoader(
             data,
             num_neighbors=self.training_config.num_neighbors,
             batch_size=self.training_config.batch_size,
-            input_nodes=claim_mask,
+            input_nodes=torch.tensor(claim_node_indices, dtype=torch.long),
             shuffle=True,
             num_workers=self.training_config.num_workers,
         )
@@ -391,20 +491,26 @@ class GNNTrainer:
 
         for batch_idx, batch in enumerate(loader):
             self.optimizer.zero_grad()
+            local_claim_mask = torch.zeros(batch.num_nodes, dtype=torch.bool, device=self.device)
+            local_claim_mask[: batch.batch_size] = True
 
             # Forward pass
             predictions = self.model(
                 batch.x.to(self.device),
                 batch.edge_index.to(self.device),
-                claim_mask=batch.input_mask,
+                claim_mask=local_claim_mask,
             )
 
             # Get labels for this batch
-            batch_labels = labels[:len(predictions)]
-            batch_labels = batch_labels.to(self.device)
+            seed_node_indices = batch.n_id[: batch.batch_size].cpu().tolist()
+            batch_labels = torch.tensor(
+                [label_lookup[node_idx] for node_idx in seed_node_indices],
+                dtype=torch.float32,
+                device=self.device,
+            )
 
             # Compute loss
-            loss = nn.BCELoss()(predictions, batch_labels.float())
+            loss = nn.BCELoss()(predictions, batch_labels)
 
             # Backward pass
             loss.backward()
@@ -428,10 +534,10 @@ class GNNTrainer:
                 self.writer.add_scalar('train/batch_loss', loss.item(), global_step)
 
         # Compute metrics
-        avg_loss = total_loss / len(loader)
+        avg_loss = self._reduce_average(total_loss, len(loader))
         metrics = self._compute_metrics(
-            np.array(all_predictions),
-            np.array(all_labels)
+            self._gather_numpy_array(np.array(all_predictions)),
+            self._gather_numpy_array(np.array(all_labels)),
         )
 
         return avg_loss, metrics
@@ -451,15 +557,19 @@ class GNNTrainer:
 
         # Get data
         data = self.data_module.get_pytorch_data(feature_dim=self.model_config.feature_dim)
-        claim_mask = self.data_module.get_claim_mask(split)
-        labels = self.data_module.get_labels(split).to(self.device)
+        claim_node_indices = self._shard_node_indices(
+            self.data_module.get_claim_node_indices(split)
+        )
+        if not claim_node_indices:
+            raise RuntimeError(f"No {split} claim nodes assigned to this rank")
+        label_lookup = self._build_label_lookup(split)
 
         # Create data loader
         loader = NeighborLoader(
             data,
             num_neighbors=self.training_config.num_neighbors,
             batch_size=self.training_config.batch_size,
-            input_nodes=claim_mask,
+            input_nodes=torch.tensor(claim_node_indices, dtype=torch.long),
             shuffle=False,
             num_workers=self.training_config.num_workers,
         )
@@ -469,29 +579,36 @@ class GNNTrainer:
         all_labels = []
 
         for batch in loader:
+            local_claim_mask = torch.zeros(batch.num_nodes, dtype=torch.bool, device=self.device)
+            local_claim_mask[: batch.batch_size] = True
+
             # Forward pass
             predictions = self.model(
                 batch.x.to(self.device),
                 batch.edge_index.to(self.device),
-                claim_mask=batch.input_mask,
+                claim_mask=local_claim_mask,
             )
 
             # Get labels for this batch
-            batch_labels = labels[:len(predictions)]
-            batch_labels = batch_labels.to(self.device)
+            seed_node_indices = batch.n_id[: batch.batch_size].cpu().tolist()
+            batch_labels = torch.tensor(
+                [label_lookup[node_idx] for node_idx in seed_node_indices],
+                dtype=torch.float32,
+                device=self.device,
+            )
 
             # Compute loss
-            loss = nn.BCELoss()(predictions, batch_labels.float())
+            loss = nn.BCELoss()(predictions, batch_labels)
             total_loss += loss.item()
 
             all_predictions.extend(predictions.cpu().numpy())
             all_labels.extend(batch_labels.cpu().numpy())
 
         # Compute metrics
-        avg_loss = total_loss / len(loader)
+        avg_loss = self._reduce_average(total_loss, len(loader))
         metrics = self._compute_metrics(
-            np.array(all_predictions),
-            np.array(all_labels)
+            self._gather_numpy_array(np.array(all_predictions)),
+            self._gather_numpy_array(np.array(all_labels)),
         )
 
         return avg_loss, metrics
@@ -538,7 +655,7 @@ class GNNTrainer:
         if self.model is None or self.data_module is None:
             raise RuntimeError("Must call setup() before train()")
 
-        logger.info("Starting training...")
+        self._main_process_log("Starting training...")
         start_time = time.time()
 
         for epoch in range(self.training_config.num_epochs):
@@ -587,7 +704,7 @@ class GNNTrainer:
             self.training_history.append(metrics)
 
             # Log progress
-            logger.info(
+            self._main_process_log(
                 f"Epoch {epoch:3d} | "
                 f"Train Loss: {train_loss:.4f} | "
                 f"Val Loss: {val_loss:.4f} | "
@@ -613,11 +730,13 @@ class GNNTrainer:
 
             # Early stopping
             if self.patience_counter >= self.training_config.early_stopping_patience:
-                logger.info(
+                self._main_process_log(
                     f"Early stopping at epoch {epoch} "
                     f"(no improvement for {self.patience_counter} epochs)"
                 )
                 break
+
+        self._save_checkpoint("final_model.pt")
 
         # Load best model
         self._load_checkpoint("best_model.pt")
@@ -631,9 +750,13 @@ class GNNTrainer:
 
         total_time = time.time() - start_time
 
-        logger.info(f"Training complete in {total_time:.1f}s")
-        logger.info(f"Best epoch: {self.best_epoch}, Best val loss: {self.best_val_score:.4f}")
-        logger.info(f"Test F1: {test_metrics['f1']:.4f}, Test AUC: {test_metrics['auc']:.4f}")
+        self._main_process_log(f"Training complete in {total_time:.1f}s")
+        self._main_process_log(
+            f"Best epoch: {self.best_epoch}, Best val loss: {self.best_val_score:.4f}"
+        )
+        self._main_process_log(
+            f"Test F1: {test_metrics['f1']:.4f}, Test AUC: {test_metrics['auc']:.4f}"
+        )
 
         # Create result
         checkpoint_path = os.path.join(self.training_config.checkpoint_dir, "best_model.pt")
@@ -652,7 +775,8 @@ class GNNTrainer:
 
         # Save result
         result_path = os.path.join(self.training_config.checkpoint_dir, "training_result.json")
-        result.save(result_path)
+        if self.is_main_process:
+            result.save(result_path)
 
         # Close writer
         if self.writer:
@@ -662,21 +786,27 @@ class GNNTrainer:
 
     def _save_checkpoint(self, filename: str):
         """Save model checkpoint."""
-        path = os.path.join(self.training_config.checkpoint_dir, filename)
-        torch.save({
-            'epoch': self.current_epoch,
-            'model_state_dict': self.model.state_dict(),
-            'optimizer_state_dict': self.optimizer.state_dict(),
-            'best_val_score': self.best_val_score,
-            'model_config': self.model_config.to_dict(),
-        }, path)
-        logger.debug(f"Saved checkpoint to {path}")
+        path = self._checkpoint_path(filename)
+        if self.is_main_process:
+            model = self.model.module if isinstance(self.model, DistributedDataParallel) else self.model
+            torch.save({
+                'epoch': self.current_epoch,
+                'model_state_dict': model.state_dict(),
+                'optimizer_state_dict': self.optimizer.state_dict(),
+                'best_val_score': self.best_val_score,
+                'model_config': self.model_config.to_dict(),
+                'world_size': self.world_size,
+            }, path)
+            logger.debug(f"Saved checkpoint to {path}")
+        self._distributed_barrier()
 
     def _load_checkpoint(self, filename: str):
         """Load model checkpoint."""
-        path = os.path.join(self.training_config.checkpoint_dir, filename)
+        path = self._checkpoint_path(filename)
+        self._distributed_barrier()
         checkpoint = torch.load(path, map_location=self.device)
-        self.model.load_state_dict(checkpoint['model_state_dict'])
+        model = self.model.module if isinstance(self.model, DistributedDataParallel) else self.model
+        model.load_state_dict(checkpoint['model_state_dict'])
         self.optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
         self.best_val_score = checkpoint['best_val_score']
         logger.debug(f"Loaded checkpoint from {path}")
@@ -699,9 +829,9 @@ class GNNTrainer:
         claim_indices = []
         for claim_id in claim_ids:
             if claim_id in self.data_module.claim_ids:
-                idx = self.data_module.claim_ids.index(claim_id)
-                node_idx = self.data_module.graph_builder._get_node_index(
-                    NodeType.CLAIM, claim_id
+                node_idx = self.data_module.graph_builder.graph.get_node_index(
+                    claim_id,
+                    NodeType.CLAIM,
                 )
                 if node_idx is not None:
                     claim_indices.append(node_idx)

@@ -7,7 +7,7 @@ Endpoints for real-time WebSocket connections and notifications.
 import logging
 from typing import Optional, Set
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query, status
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, WebSocketException, Depends, Query, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from backend.api.websocket import (
@@ -27,11 +27,11 @@ security = HTTPBearer(auto_error=False)
 def _require_ws_user(websocket: WebSocket, token: Optional[str]) -> dict:
     """Validate WebSocket token and return user payload."""
     if not token:
-        raise WebSocketDisconnect(code=status.WS_1008_POLICY_VIOLATION)
+        raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
 
     payload = decode_token(token)
     if not payload:
-        raise WebSocketDisconnect(code=status.WS_1008_POLICY_VIOLATION)
+        raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
 
     return {"user_id": payload.sub, "role": payload.role}
 
