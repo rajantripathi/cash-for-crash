@@ -103,7 +103,7 @@ async def score_claim(claim: ClaimSubmit) -> ClaimScore:
             logger.error(f"Error adding claim to graph: {e}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to process claim: {str(e)}"
+                detail="Failed to process claim"
             )
 
         # Score the claim
@@ -120,7 +120,7 @@ async def score_claim(claim: ClaimSubmit) -> ClaimScore:
             logger.error(f"Error scoring claim: {e}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to score claim: {str(e)}"
+                detail="Failed to score claim"
             )
 
         # Build network summary
@@ -215,7 +215,7 @@ async def score_claims_batch(request: BatchScoreRequest) -> BatchScoreResponse:
         logger.exception(f"Unexpected error in score_claims_batch: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Batch scoring failed: {str(e)}"
+            detail="Batch scoring failed"
         )
 
 
@@ -257,7 +257,7 @@ async def get_claim(
         logger.exception(f"Unexpected error in get_claim: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to retrieve claim: {str(e)}"
+            detail="Failed to retrieve claim"
         )
 
 
@@ -327,7 +327,7 @@ async def get_claim_network(
         logger.exception(f"Unexpected error in get_claim_network: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to retrieve network: {str(e)}"
+            detail="Failed to retrieve network"
         )
 
 
@@ -389,7 +389,7 @@ async def list_claims(
         logger.exception(f"Unexpected error in list_claims: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to list claims: {str(e)}"
+            detail="Failed to list claims"
         )
 
 
@@ -432,7 +432,7 @@ async def delete_claim(
         logger.exception(f"Unexpected error in delete_claim: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to delete claim: {str(e)}"
+            detail="Failed to delete claim"
         )
 
 

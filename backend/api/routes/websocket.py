@@ -7,7 +7,7 @@ Endpoints for real-time WebSocket connections and notifications.
 import logging
 from typing import Optional, Set
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from backend.api.websocket import (
@@ -16,7 +16,7 @@ from backend.api.websocket import (
     get_websocket_manager,
     get_notification_helper,
 )
-from backend.api.routes.auth import decode_token, UserRole
+from backend.api.routes.auth import decode_token, UserRole, get_current_user
 
 logger = logging.getLogger(__name__)
 
@@ -24,21 +24,29 @@ router = APIRouter()
 security = HTTPBearer(auto_error=False)
 
 
+def _require_ws_user(websocket: WebSocket, token: Optional[str]) -> dict:
+    """Validate WebSocket token and return user payload."""
+    if not token:
+        raise WebSocketDisconnect(code=status.WS_1008_POLICY_VIOLATION)
+
+    payload = decode_token(token)
+    if not payload:
+        raise WebSocketDisconnect(code=status.WS_1008_POLICY_VIOLATION)
+
+    return {"user_id": payload.sub, "role": payload.role}
+
 async def get_ws_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
 ) -> Optional[dict]:
     """
     Get user from WebSocket token if provided.
-
-    Unlike HTTP endpoints, WebSocket connections can optionally
-    include authentication for public notifications.
     """
     if credentials:
         token = credentials.credentials
         payload = decode_token(token)
         if payload:
             return {
-                "user_id": payload.user_id,
+                "user_id": payload.sub,
                 "role": payload.role,
             }
     return None
@@ -61,8 +69,8 @@ async def websocket_endpoint(
     - System notifications
 
     **Authentication:**
-    - Optional: Include `?token=<jwt_token>` for user-specific messages
-    - Without token: receives public notifications only
+    - Required: Include `?token=<jwt_token>`
+    - Connections without a valid token are rejected
 
     **Topics:**
     - Subscribe to specific topics with `?topics=claim:CLM001,batch:JOB123`
@@ -95,18 +103,11 @@ async def websocket_endpoint(
     manager = get_websocket_manager()
     client_id = f"ws_{id(websocket)}"
 
-    # Get authenticated user if token provided
-    user = None
-    if token:
-        payload = decode_token(token)
-        if payload:
-            user = {
-                "user_id": payload.user_id,
-                "role": payload.role,
-            }
+    # Require authenticated user
+    user = _require_ws_user(websocket, token)
 
     # Connect client
-    user_id = user.get("user_id") if user else None
+    user_id = user["user_id"]
     await manager.connect(websocket, client_id, user_id)
 
     # Subscribe to initial topics if provided
@@ -184,18 +185,11 @@ async def claims_websocket(
     manager = get_websocket_manager()
     client_id = f"ws_claims_{id(websocket)}"
 
-    # Get authenticated user
-    user = None
-    if token:
-        payload = decode_token(token)
-        if payload:
-            user = {
-                "user_id": payload.user_id,
-                "role": payload.role,
-            }
+    # Require authenticated user
+    user = _require_ws_user(websocket, token)
 
     # Connect and subscribe to claims
-    user_id = user.get("user_id") if user else None
+    user_id = user["user_id"]
     await manager.connect(websocket, client_id, user_id)
     manager.subscribe(client_id, "claims")
 
@@ -228,18 +222,11 @@ async def batch_websocket(
     manager = get_websocket_manager()
     client_id = f"ws_batch_{job_id}_{id(websocket)}"
 
-    # Get authenticated user
-    user = None
-    if token:
-        payload = decode_token(token)
-        if payload:
-            user = {
-                "user_id": payload.user_id,
-                "role": payload.role,
-            }
+    # Require authenticated user
+    user = _require_ws_user(websocket, token)
 
     # Connect and subscribe to batch job
-    user_id = user.get("user_id") if user else None
+    user_id = user["user_id"]
     await manager.connect(websocket, client_id, user_id)
     manager.subscribe(client_id, f"batch:{job_id}")
 
@@ -283,18 +270,11 @@ async def investigation_websocket(
     manager = get_websocket_manager()
     client_id = f"ws_inv_{claim_id}_{id(websocket)}"
 
-    # Get authenticated user
-    user = None
-    if token:
-        payload = decode_token(token)
-        if payload:
-            user = {
-                "user_id": payload.user_id,
-                "role": payload.role,
-            }
+    # Require authenticated user
+    user = _require_ws_user(websocket, token)
 
     # Connect and subscribe to investigation
-    user_id = user.get("user_id") if user else None
+    user_id = user["user_id"]
     await manager.connect(websocket, client_id, user_id)
     manager.subscribe(client_id, f"investigation:{claim_id}")
 
@@ -320,7 +300,7 @@ async def investigation_websocket(
     description="Get statistics about active WebSocket connections.",
 )
 async def websocket_stats(
-    _current_user: dict = Depends(get_current_user),
+    _current_user = Depends(get_current_user),
 ):
     """
     Get WebSocket connection statistics.
@@ -333,7 +313,7 @@ async def websocket_stats(
     from backend.api.routes.auth import UserRole
 
     # Check admin role
-    if _current_user.get("role") != UserRole.ADMIN:
+    if _current_user.role != UserRole.ADMIN:
         from fastapi import HTTPException, status
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

@@ -545,7 +545,7 @@ class CaseRetriever:
         """Generate cache key for query."""
         import hashlib
         key_data = f"{query_embedding[:10]}_{config.k}_{config.strategy.value}"
-        return hashlib.md5(key_data.encode()).hexdigest()
+        return hashlib.sha256(key_data.encode()).hexdigest()
 
     def _get_cached(self, key: str) -> Optional[List[RetrievedCase]]:
         """Get cached results if valid."""

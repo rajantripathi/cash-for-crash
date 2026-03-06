@@ -339,7 +339,7 @@ async def cache_stats():
 async def invalidate_cache(
     pattern: str = None,
     key: str = None,
-    _current_user: dict = Depends(get_current_user),
+    _current_user = Depends(get_current_user),
 ):
     """
     Invalidate cached data.
@@ -355,7 +355,7 @@ async def invalidate_cache(
     from backend.api.auth import UserRole
 
     # Check permissions (admin can do anything)
-    user_role = _current_user.get("role", UserRole.VIEWER)
+    user_role = getattr(_current_user, "role", UserRole.VIEWER)
     if user_role != UserRole.ADMIN:
         return JSONResponse(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -385,7 +385,7 @@ async def invalidate_cache(
         logger.error(f"Error invalidating cache: {e}")
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"error": str(e)},
+            content={"error": "Cache invalidation failed"},
         )
 
 

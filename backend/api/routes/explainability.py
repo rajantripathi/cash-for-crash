@@ -217,7 +217,7 @@ async def initialize_explainer(
         logger.exception(f"Failed to initialize explainer: {e}")
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to initialize explainer: {str(e)}",
+            detail="Failed to initialize explainer",
         )
 
 
@@ -265,7 +265,7 @@ async def get_explanation(
         logger.exception(f"Failed to generate explanation: {e}")
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to generate explanation: {str(e)}",
+            detail="Failed to generate explanation",
         )
 
 
@@ -311,7 +311,7 @@ async def get_global_importance(
         logger.exception(f"Failed to compute global importance: {e}")
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to compute global importance: {str(e)}",
+            detail="Failed to compute global importance",
         )
 
 
@@ -362,7 +362,7 @@ async def get_plot_data(
         logger.exception(f"Failed to get plot data: {e}")
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to get plot data: {str(e)}",
+            detail="Failed to get plot data",
         )
 
 
