@@ -7,6 +7,7 @@ Provides end-to-end training pipeline for fraud detection models.
 import logging
 import os
 import time
+import importlib.util
 from typing import Dict, List, Optional, Any, Tuple, Union
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -474,6 +475,8 @@ class GNNTrainer:
         if not claim_node_indices:
             raise RuntimeError("No training claim nodes assigned to this rank")
         label_lookup = self._build_label_lookup("train")
+        if not self._has_neighbor_sampling_backend():
+            return self._train_full_batch(data, claim_node_indices, label_lookup, epoch)
 
         # Create data loader
         loader = NeighborLoader(
@@ -563,6 +566,8 @@ class GNNTrainer:
         if not claim_node_indices:
             raise RuntimeError(f"No {split} claim nodes assigned to this rank")
         label_lookup = self._build_label_lookup(split)
+        if not self._has_neighbor_sampling_backend():
+            return self._evaluate_full_batch(data, claim_node_indices, label_lookup)
 
         # Create data loader
         loader = NeighborLoader(
@@ -612,6 +617,82 @@ class GNNTrainer:
         )
 
         return avg_loss, metrics
+
+    def _train_full_batch(
+        self,
+        data: Data,
+        claim_node_indices: List[int],
+        label_lookup: Dict[int, float],
+        epoch: int,
+    ) -> Tuple[float, Dict[str, float]]:
+        """Fallback training path when neighbor sampling extensions are unavailable."""
+        self.optimizer.zero_grad()
+        claim_mask = torch.zeros(data.num_nodes, dtype=torch.bool, device=self.device)
+        claim_mask[torch.tensor(claim_node_indices, dtype=torch.long, device=self.device)] = True
+
+        predictions = self.model(
+            data.x.to(self.device),
+            data.edge_index.to(self.device),
+            claim_mask=claim_mask,
+        )
+        labels = torch.tensor(
+            [label_lookup[node_idx] for node_idx in claim_node_indices],
+            dtype=torch.float32,
+            device=self.device,
+        )
+        loss = nn.BCELoss()(predictions, labels)
+        loss.backward()
+
+        if self.training_config.gradient_clip_value > 0:
+            torch.nn.utils.clip_grad_norm_(
+                self.model.parameters(),
+                self.training_config.gradient_clip_value,
+            )
+
+        self.optimizer.step()
+
+        if self.writer:
+            self.writer.add_scalar("train/batch_loss", loss.item(), epoch)
+
+        metrics = self._compute_metrics(
+            self._gather_numpy_array(predictions.detach().cpu().numpy()),
+            self._gather_numpy_array(labels.detach().cpu().numpy()),
+        )
+        return loss.item(), metrics
+
+    @torch.no_grad()
+    def _evaluate_full_batch(
+        self,
+        data: Data,
+        claim_node_indices: List[int],
+        label_lookup: Dict[int, float],
+    ) -> Tuple[float, Dict[str, float]]:
+        """Fallback evaluation path when neighbor sampling extensions are unavailable."""
+        claim_mask = torch.zeros(data.num_nodes, dtype=torch.bool, device=self.device)
+        claim_mask[torch.tensor(claim_node_indices, dtype=torch.long, device=self.device)] = True
+
+        predictions = self.model(
+            data.x.to(self.device),
+            data.edge_index.to(self.device),
+            claim_mask=claim_mask,
+        )
+        labels = torch.tensor(
+            [label_lookup[node_idx] for node_idx in claim_node_indices],
+            dtype=torch.float32,
+            device=self.device,
+        )
+        loss = nn.BCELoss()(predictions, labels)
+
+        metrics = self._compute_metrics(
+            self._gather_numpy_array(predictions.cpu().numpy()),
+            self._gather_numpy_array(labels.cpu().numpy()),
+        )
+        return loss.item(), metrics
+
+    @staticmethod
+    def _has_neighbor_sampling_backend() -> bool:
+        """NeighborLoader sampling requires either pyg-lib or torch-sparse."""
+        return bool(importlib.util.find_spec("pyg_lib") or importlib.util.find_spec("torch_sparse"))
 
     def _compute_metrics(
         self,

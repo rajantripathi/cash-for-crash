@@ -26,22 +26,26 @@ cd "/Users/Freelance Project/cash for crash"
 Then on Isambard:
 ```bash
 ssh u6ef.aip2.isambard
-cd "$SCRATCH/ghost-network"
+cd "$SCRATCH/ghost-network/repo"
 bash scripts/isambard/setup_env.sh
+source ~/.venvs/ghostnet-train/bin/activate
 ```
 
 ### 2. Upload Data
 
 From your local machine:
 ```bash
-./scripts/isambard/upload_data.sh data/processed/training_claims.json /scratch/$USER/ghost-network/data/processed/
+REMOTE_HOST=u6ef.aip2.isambard \
+  bash scripts/isambard/upload_data.sh \
+  data/processed/training_claims.json \
+  '$SCRATCH/ghost-network/data/processed'
 ```
 
 ### 3. Submit Training Job
 
 On Isambard:
 ```bash
-cd "$SCRATCH/ghost-network"
+cd "$SCRATCH/ghost-network/repo"
 sbatch slurm/train_gpu.slurm
 ```
 
@@ -52,22 +56,22 @@ sbatch slurm/train_gpu.slurm
 squeue -u $USER
 
 # Use monitoring script
-bash "$SCRATCH/ghost-network/scripts/isambard/monitor.sh"
+bash "$SCRATCH/ghost-network/repo/scripts/isambard/monitor.sh"
 
-# View logs
-tail -f "$SCRATCH/ghost-network/runs/train-<JOB_ID>/stdout.log"
+# View logs written by Slurm in the repo checkout
+tail -f "$SCRATCH/ghost-network/repo/<JOB_ID>.stdout.log"
 ```
 
 ## Script Details
 
 ### setup_env.sh
 
-Sets up the complete Python environment on Isambard:
-- Installs Miniconda
-- Creates `ghostnet` conda environment
+Sets up the training virtualenv on Isambard:
+- Loads the cluster Python and CUDA modules
+- Creates `~/.venvs/ghostnet-train`
 - Installs PyTorch with CUDA support
 - Installs PyTorch Geometric
-- Installs all project dependencies
+- Installs training-only project dependencies
 - Creates directory structure
 
 ### deploy.sh

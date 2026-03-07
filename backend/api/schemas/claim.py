@@ -106,15 +106,22 @@ class ClaimSubmit(BaseModel):
     @validator("claim_date")
     def claim_date_not_future(cls, v):
         """Validate that claim date is not in the future."""
-        if v > datetime.now():
+        now = datetime.now(v.tzinfo) if v.tzinfo is not None else datetime.now()
+        if v > now:
             raise ValueError("Claim date cannot be in the future")
         return v
 
     @validator("reported_date")
     def reported_date_after_claim(cls, v, values):
         """Validate that reported date is after or same as claim date."""
-        if v is not None and "claim_date" in values and v < values["claim_date"]:
-            raise ValueError("Reported date cannot be before claim date")
+        claim_date = values.get("claim_date")
+        if v is not None and claim_date is not None:
+            if claim_date.tzinfo is not None and v.tzinfo is None:
+                v = v.replace(tzinfo=claim_date.tzinfo)
+            if claim_date.tzinfo is None and v.tzinfo is not None:
+                claim_date = claim_date.replace(tzinfo=v.tzinfo)
+            if v < claim_date:
+                raise ValueError("Reported date cannot be before claim date")
         return v
 
     class Config:

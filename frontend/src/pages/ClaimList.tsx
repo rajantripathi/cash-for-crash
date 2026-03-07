@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { Search, Filter, ArrowUpDown, Eye, Download, FileText, Printer } from 'lucide-react'
+import { Search, ArrowUpDown, Eye, Download, Printer } from 'lucide-react'
 import { claimsApi } from '@/services/api'
 import { exportClaimsToCSV, printClaimsList } from '@/utils/export'
 import type { RiskLevel, ClaimStatus } from '@/types'

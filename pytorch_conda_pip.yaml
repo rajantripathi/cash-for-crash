@@ -1,0 +1,45 @@
+# Conda environment for Ghost Network training on Isambard AI
+# Uses pip for PyTorch installation from official PyTorch wheels
+# This approach avoids the conda-forge pytorch-cuda package issue
+
+name: ghostnet-train
+channels:
+  - conda-forge
+dependencies:
+  # Python runtime
+  - python=3.10
+
+  # Core scientific computing (installed via conda)
+  - numpy
+  - scipy
+  - pandas
+  - scikit-learn
+
+  # Graph processing
+  - networkx
+
+  # Utilities
+  - pyyaml
+  - requests
+  - tqdm
+
+  # Pip for PyTorch and related packages
+  - pip
+
+  # PyTorch installed via pip from official PyTorch wheels
+  # PyTorch provides pre-built wheels for aarch64 with CUDA support
+  - pip:
+      # PyTorch with CUDA 12.4 support from official PyTorch wheel repository
+      - torch==2.5.0
+      - torchvision
+      --extra-index-url https://download.pytorch.org/whl/cu124
+
+      # Graph Neural Networks (install after PyTorch)
+      - torch-geometric
+      - torch-scatter
+      - torch-sparse
+      - pyg-lib
+
+      # Additional ML libraries
+      - matplotlib
+      - seaborn

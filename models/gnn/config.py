@@ -266,7 +266,11 @@ def create_config_from_preset(preset: str, **overrides) -> TrainingConfig:
     config_dict = PRESETS[preset].copy()
     config_dict.update(overrides)
 
-    return TrainingConfig(**config_dict)
+    # Filter to only TrainingConfig fields (exclude ModelConfig fields)
+    model_fields = {f.name for f in ModelConfig.__dataclass_fields__.values()}
+    filtered_dict = {k: v for k, v in config_dict.items() if k not in model_fields}
+
+    return TrainingConfig(**filtered_dict)
 
 
 def create_model_config_from_preset(preset: str, **overrides) -> ModelConfig:

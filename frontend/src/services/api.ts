@@ -112,6 +112,18 @@ export const claimsApi = {
   },
 };
 
+export const authApi = {
+  async login(username: string, password: string): Promise<{
+    access_token: string;
+    refresh_token: string;
+    token_type: string;
+    expires_in: number;
+  }> {
+    const response = await api.post('/auth/login', { username, password });
+    return response.data;
+  },
+};
+
 /**
  * Investigation API
  */

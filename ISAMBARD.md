@@ -32,8 +32,9 @@ Guide for deploying and training Ghost Network GNN models on the Isambard AI sup
 - **Python:** `cray-python/3.11.7` or conda environment
 
 **Project Location:**
-- **Remote:** `~/ghost-network/`
-- **Data:** `$SCRATCH/data/`
+- **Remote repo:** `$SCRATCH/ghost-network/repo`
+- **Data:** `$SCRATCH/ghost-network/data/processed/`
+- **Runs/logs:** `$SCRATCH/ghost-network/runs/`
 
 ---
 
@@ -47,25 +48,37 @@ From your local machine:
 # Authenticate with Isambard
 clifton auth
 
-# Deploy project and setup environment
+# Deploy project
 cd "/Users/Freelance Project/cash for crash"
 ./scripts/isambard/deploy.sh
+
+# Upload processed training data
+REMOTE_HOST=u6ef.aip2.isambard \
+  bash scripts/isambard/upload_data.sh \
+  data/processed/training_claims.json \
+  '$SCRATCH/ghost-network/data/processed'
 
 # SSH to Isambard
 ssh u6ef.aip2.isambard
 
 # Setup Python environment
-bash ~/ghost-network/scripts/isambard/setup_env.sh
+cd "$SCRATCH/ghost-network/repo"
+bash scripts/isambard/setup_env.sh
+source ~/.venvs/ghostnet-train/bin/activate
 ```
 
 ### 2. Upload Training Data
 
 ```bash
 # From local machine
-./scripts/isambard/upload_data.sh
+REMOTE_HOST=u6ef.aip2.isambard \
+  bash scripts/isambard/upload_data.sh \
+  data/processed/training_claims.json \
+  '$SCRATCH/ghost-network/data/processed'
 
 # Or manually
-scp data/raw/*.json u6ef.aip2.isambard:/scratch/u6ef/rajantripathi.u6ef/data/
+scp data/processed/training_claims.json \
+  u6ef.aip2.isambard:/scratch/u6ef/rajantripathi.u6ef/ghost-network/data/processed/
 ```
 
 ### 3. Submit Training Job
@@ -75,7 +88,8 @@ scp data/raw/*.json u6ef.aip2.isambard:/scratch/u6ef/rajantripathi.u6ef/data/
 ssh u6ef.aip2.isambard
 
 # Submit GPU training job
-sbatch ~/ghost-network/slurm/train_gpu.slurm
+cd "$SCRATCH/ghost-network/repo"
+sbatch slurm/train_gpu.slurm
 
 # Monitor job
 watch -n 5 squeue -u $USER
@@ -84,11 +98,12 @@ watch -n 5 squeue -u $USER
 ### 4. View Results
 
 ```bash
-# Check logs
-tail -f ~/ghost-network/logs/slurm-<JOB_ID>.out
+# Check logs from the repo checkout
+tail -f "$SCRATCH/ghost-network/repo/<JOB_ID>.stdout.log"
 
 # Or use monitoring script
-bash ~/ghost-network/scripts/isambard/monitor.sh
+cd "$SCRATCH/ghost-network/repo"
+bash scripts/isambard/monitor.sh
 ```
 
 ---
@@ -99,50 +114,46 @@ bash ~/ghost-network/scripts/isambard/monitor.sh
 
 ```bash
 ssh u6ef.aip2.isambard
-bash ~/ghost-network/scripts/isambard/setup_env.sh
+cd "$SCRATCH/ghost-network/repo"
+bash scripts/isambard/setup_env.sh
 ```
 
 This script will:
-1. Install Miniconda (if not present)
-2. Create `ghostnet` conda environment
+1. Load the cluster Python/CUDA modules
+2. Create the `~/.venvs/ghostnet-train` virtualenv
 3. Install PyTorch with CUDA support
 4. Install PyTorch Geometric
-5. Install all project dependencies
+5. Install training-only project dependencies
 6. Create directory structure
 
 ### Option 2: Manual Setup
 
 ```bash
-# Load CUDA module
+# Load cluster modules
+module purge
+module load cray-python/3.11.7
 module load cudatoolkit/24.11_12.6
 
-# Install Miniconda
-cd ~
-wget https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh
-bash Miniconda3-latest-Linux-x86_64.sh -b -p $HOME/miniconda3
-$HOME/miniconda3/bin/conda init bash
-source ~/.bashrc
-
 # Create environment
-conda create -n ghostnet python=3.11 -y
-conda activate ghostnet
+python3 -m venv "$HOME/.venvs/ghostnet-train"
+source "$HOME/.venvs/ghostnet-train/bin/activate"
 
 # Install PyTorch with CUDA
 pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
 
 # Install PyTorch Geometric
-pip install pyg-lib torch-scatter torch-sparse torch-cluster torch-spline-conv -f https://data.pyg.org/whl/torch-2.5.0+cu121.html
 pip install torch-geometric
 
-# Install dependencies
-pip install -r ~/ghost-network/requirements-isambard.txt
+# Install dependencies used by cluster training
+pip install \
+  numpy pandas scipy scikit-learn networkx python-louvain igraph \
+  pyyaml python-dotenv tqdm requests httpx tensorboard
 ```
 
 ### Verify Installation
 
 ```bash
-source ~/miniconda3/etc/profile.d/conda.sh
-conda activate ghostnet
+source ~/.venvs/ghostnet-train/bin/activate
 
 python -c "import torch; print(f'PyTorch: {torch.__version__}'); print(f'CUDA: {torch.cuda.is_available()}')"
 python -c "import torch_geometric; print(f'PyG: {torch_geometric.__version__}')"
@@ -178,22 +189,26 @@ rsync -avz --exclude='.venv' \
   --exclude='node_modules' \
   --exclude='htmlcov' \
   --exclude='.pytest_cache' \
-  . u6ef.aip2.isambard:~/ghost-network/
+  . u6ef.aip2.isambard:'$SCRATCH/ghost-network/repo/'
 
 # Upload specific files
-scp train_model.py u6ef.aip2.isambard:~/ghost-network/
-scp -r backend u6ef.aip2.isambard:~/ghost-network/
-scp -r models u6ef.aip2.isambard:~/ghost-network/
+scp train_model.py u6ef.aip2.isambard:'$SCRATCH/ghost-network/repo/'
+scp -r backend u6ef.aip2.isambard:'$SCRATCH/ghost-network/repo/'
+scp -r models u6ef.aip2.isambard:'$SCRATCH/ghost-network/repo/'
 ```
 
 ### Upload Training Data
 
 ```bash
 # Automated
-./scripts/isambard/upload_data.sh
+REMOTE_HOST=u6ef.aip2.isambard \
+  bash scripts/isambard/upload_data.sh \
+  data/processed/training_claims.json \
+  '$SCRATCH/ghost-network/data/processed'
 
 # Manual (to scratch for fast I/O)
-scp data/raw/*.json u6ef.aip2.isambard:/scratch/u6ef/rajantripathi.u6ef/data/
+scp data/processed/training_claims.json \
+  u6ef.aip2.isambard:/scratch/u6ef/rajantripathi.u6ef/ghost-network/data/processed/
 ```
 
 ---
@@ -214,14 +229,16 @@ scp data/raw/*.json u6ef.aip2.isambard:/scratch/u6ef/rajantripathi.u6ef/data/
 #### Basic GPU Training
 
 ```bash
-sbatch ~/ghost-network/slurm/train_gpu.slurm
+cd "$SCRATCH/ghost-network/repo"
+sbatch slurm/train_gpu.slurm
 ```
 
 #### With Custom Parameters
 
 ```bash
 # Via environment variables
-sbatch --export=PRESET=large,NUM_EPOCHS=200,HIDDEN_DIM=256 ~/ghost-network/slurm/train_gpu.slurm
+cd "$SCRATCH/ghost-network/repo"
+sbatch --export=PRESET=large,NUM_EPOCHS=200,HIDDEN_DIM=256 slurm/train_gpu.slurm
 
 # Or edit the script directly
 ```
@@ -230,10 +247,11 @@ sbatch --export=PRESET=large,NUM_EPOCHS=200,HIDDEN_DIM=256 ~/ghost-network/slurm
 
 ```bash
 # Runs 4 jobs with different hyperparameters
-sbatch ~/ghost-network/slurm/train_batch.slurm
+cd "$SCRATCH/ghost-network/repo"
+sbatch slurm/train_batch.slurm
 
 # Check results
-ls ~/ghost-network/checkpoints/hparam_*/
+ls "$SCRATCH/ghost-network/runs"/batch_*/
 ```
 
 #### Interactive GPU Session
@@ -243,13 +261,14 @@ ls ~/ghost-network/checkpoints/hparam_*/
 srun --partition=workq --gres=gpu:1 --time=01:00:00 --pty bash
 
 # Load environment
-module load cpe-cuda/25.03
-source ~/miniconda3/etc/profile.d/conda.sh
-conda activate ghostnet
+module purge
+module load cray-python/3.11.7
+module load cudatoolkit/24.11_12.6
+source ~/.venvs/ghostnet-train/bin/activate
 
 # Run training
-cd ~/ghost-network
-python train_model.py --data_path $SCRATCH/data/claims.json --preset quick_test --device cuda
+cd "$SCRATCH/ghost-network/repo"
+python train_model.py --data_path "$SCRATCH/ghost-network/data/processed/training_claims.json" --preset quick_test --device cuda
 ```
 
 ### Job Configuration
@@ -258,7 +277,7 @@ The training scripts support many parameters via environment variables:
 
 ```bash
 # Set variables before submitting sbatch
-export DATA_PATH="$SCRATCH/data/claims.json"
+export DATA_PATH="$SCRATCH/ghost-network/data/processed/training_claims.json"
 export PRESET="medium"
 export MODEL_TYPE="graphsage"
 export NUM_EPOCHS="100"
@@ -267,7 +286,8 @@ export BATCH_SIZE="64"
 export LEARNING_RATE="0.001"
 export USE_TENSORBOARD="true"
 
-sbatch ~/ghost-network/slurm/train_gpu.slurm
+cd "$SCRATCH/ghost-network/repo"
+sbatch slurm/train_gpu.slurm
 ```
 
 ---
@@ -291,13 +311,14 @@ scontrol show job <JOB_ID>
 
 ```bash
 # Follow log in real-time
-tail -f ~/ghost-network/logs/slurm-<JOB_ID>.out
+tail -f "$SCRATCH/ghost-network/repo/<JOB_ID>.stdout.log"
 
 # View error log
-tail -f ~/ghost-network/logs/slurm-<JOB_ID>.err
+tail -f "$SCRATCH/ghost-network/repo/<JOB_ID>.stderr.log"
 
 # Use monitoring script
-bash ~/ghost-network/scripts/isambard/monitor.sh
+cd "$SCRATCH/ghost-network/repo"
+bash scripts/isambard/monitor.sh
 ```
 
 ### TensorBoard
@@ -306,7 +327,8 @@ bash ~/ghost-network/scripts/isambard/monitor.sh
 
 ```bash
 ssh u6ef.aip2.isambard
-bash ~/ghost-network/scripts/isambard/tensorboard.sh
+cd "$SCRATCH/ghost-network/repo"
+bash scripts/isambard/tensorboard.sh
 ```
 
 #### Access from Local Machine
@@ -325,11 +347,12 @@ ssh -L 6006:localhost:6006 u6ef.aip2.isambard -N
 ```bash
 # On Isambard
 ssh u6ef.aip2.isambard
-module load cpe-cuda/25.03
-source ~/miniconda3/etc/profile.d/conda.sh
-conda activate ghostnet
-cd ~/ghost-network
-tensorboard --logdir logs --host 0.0.0.0 --port 6006
+module purge
+module load cray-python/3.11.7
+module load cudatoolkit/24.11_12.6
+source ~/.venvs/ghostnet-train/bin/activate
+cd "$SCRATCH/ghost-network/repo"
+tensorboard --logdir "$SCRATCH/ghost-network/runs" --host 0.0.0.0 --port 6006
 
 # Then create SSH tunnel from local machine
 ```
@@ -365,10 +388,9 @@ watch -n 1 nvidia-smi
 
 **Solutions:**
 ```bash
-# Reinstall PyTorch Geometric
-conda activate ghostnet
-pip install pyg-lib torch-scatter torch-sparse torch-cluster torch-spline-conv -f https://data.pyg.org/whl/torch-2.5.0+cu121.html
-pip install torch-geometric
+# Reinstall PyTorch Geometric in the training virtualenv
+source ~/.venvs/ghostnet-train/bin/activate
+pip install --upgrade torch-geometric
 ```
 
 #### 3. Connection Refused
@@ -391,11 +413,12 @@ clifton auth
 **Solutions:**
 ```bash
 # Check data location
-ls $SCRATCH/data/
+ls "$SCRATCH/ghost-network/data/processed/"
 
 # Upload data if missing
 # From local machine:
-scp data/raw/*.json u6ef.aip2.isambard:/scratch/u6ef/rajantripathi.u6ef/data/
+scp data/processed/training_claims.json \
+  u6ef.aip2.isambard:/scratch/u6ef/rajantripathi.u6ef/ghost-network/data/processed/
 ```
 
 #### 5. Job Stuck in Queue
@@ -411,7 +434,8 @@ sinfo
 squeue -u $USER --start
 
 # Try different partition or time
-sbatch --partition=workq --time=02:00:00 ~/ghost-network/slurm/train_gpu.slurm
+cd "$SCRATCH/ghost-network/repo"
+sbatch --partition=workq --time=02:00:00 slurm/train_gpu.slurm
 ```
 
 ### Debug Mode
@@ -422,8 +446,8 @@ For debugging, run an interactive session:
 srun --partition=workq --gres=gpu:1 --time=01:00:00 --pty bash
 
 # Then run with verbose logging
-cd ~/ghost-network
-python train_model.py --data_path $SCRATCH/data/claims.json --preset quick_test --verbose --device cuda
+cd "$SCRATCH/ghost-network/repo"
+python train_model.py --data_path "$SCRATCH/ghost-network/data/processed/training_claims.json" --preset quick_test --verbose --device cuda
 ```
 
 ---
@@ -433,7 +457,7 @@ python train_model.py --data_path $SCRATCH/data/claims.json --preset quick_test 
 ### Directory Structure
 
 ```
-~/ghost-network/
+$SCRATCH/ghost-network/repo/
 ├── backend/
 │   ├── api/          # FastAPI routes and schemas
 │   ├── core/         # GNN models, graph builder, feature extractor
@@ -445,11 +469,10 @@ python train_model.py --data_path $SCRATCH/data/claims.json --preset quick_test 
 ├── slurm/            # SLURM job scripts
 ├── scripts/
 │   └── isambard/     # Isambard-specific utilities
-├── checkpoints/      # Model checkpoints (saved during training)
-├── logs/             # Training logs
 └── *.py              # Training entry points
 
-$SCRATCH/data/        # Training data (fast I/O)
+$SCRATCH/ghost-network/data/processed/   # Training data (fast I/O)
+$SCRATCH/ghost-network/runs/             # Checkpoints, TensorBoard logs, run output
 ```
 
 ### Useful Commands
@@ -460,8 +483,8 @@ ssh u6ef.aip2.isambard              # SSH to Isambard
 clifton auth                         # Re-authenticate
 
 # File operations
-scp local-file u6ef.aip2.isambard:~ghost-network/
-rsync -avz dir/ u6ef.aip2.isambard:~/ghost-network/
+scp local-file u6ef.aip2.isambard:'$SCRATCH/ghost-network/repo/'
+rsync -avz dir/ u6ef.aip2.isambard:'$SCRATCH/ghost-network/repo/'
 
 # Job management
 sbatch job.slurm                     # Submit job
@@ -470,13 +493,13 @@ scancel <JOB_ID>                     # Cancel job
 scontrol show job <JOB_ID>           # Job details
 
 # Monitoring
-tail -f logs/slurm-<JOB_ID>.out      # Watch output
+tail -f "$SCRATCH/ghost-network/repo/<JOB_ID>.stdout.log"  # Watch output
 nvidia-smi                           # GPU status
 df -h $SCRATCH                       # Disk usage
 
 # Environment
-conda activate ghostnet              # Activate environment
-conda env list                       # List environments
+source ~/.venvs/ghostnet-train/bin/activate  # Activate environment
+ls ~/.venvs                          # List virtualenvs
 module avail                         # Available modules
 ```
 
@@ -502,8 +525,8 @@ module avail                         # Available modules
 ## Support
 
 For issues specific to Ghost Network:
-1. Check the logs in `~/ghost-network/logs/`
-2. Verify data files exist in `$SCRATCH/data/`
+1. Check the logs in `$SCRATCH/ghost-network/repo/` and `$SCRATCH/ghost-network/runs/`
+2. Verify data files exist in `$SCRATCH/ghost-network/data/processed/`
 3. Test with `quick_test` preset first
 4. Check GPU availability with `nvidia-smi`
 

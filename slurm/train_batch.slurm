@@ -22,22 +22,23 @@ echo "Node: $SLURM_NODELIST"
 echo "Started at: $(date)"
 echo "=========================================="
 
-# Load CUDA modules
+# Load modules
+module load cray-python/3.11.7
 module load cpe-cuda/25.03
 
-# Activate conda environment
-source ~/miniconda3/etc/profile.d/conda.sh
-conda activate ghostnet
+# Activate venv
+source $HOME/.venvs/ghostnet-train/bin/activate
 
 # Set environment variables
-export PYTHONPATH=~/ghost-network:$PYTHONPATH
+export PYTHONPATH=$SCRATCH/ghost-network/repo:$PYTHONPATH
 export OMP_NUM_THREADS=8
 
 # Change to project directory
-cd ~/ghost-network
+cd $SCRATCH/ghost-network/repo
 
 # Create checkpoint directory for this task
-CHECKPOINT_DIR="~/ghost-network/checkpoints/hparam_$SLURM_ARRAY_TASK_ID"
+CHECKPOINT_DIR="$SCRATCH/ghost-network/runs/batch_$SLURM_ARRAY_TASK_ID/checkpoints"
+mkdir -p $CHECKPOINT_DIR
 mkdir -p $CHECKPOINT_DIR
 
 # Hyperparameter combinations based on array task ID
@@ -72,7 +73,7 @@ case $SLURM_ARRAY_TASK_ID in
     ;;
 esac
 
-DATA_PATH="${DATA_PATH:-$SCRATCH/data/claims.json}"
+DATA_PATH="${DATA_PATH:-$SCRATCH/ghost-network/data/processed/training_claims.json}"
 NUM_EPOCHS="${NUM_EPOCHS:-50}"
 
 echo "Hyperparameters:"
@@ -91,10 +92,11 @@ srun python train_model.py \
   --batch_size $BS \
   --num_layers $LAYERS \
   --num_epochs $NUM_EPOCHS \
-  --checkpoint_dir ~/ghost-network/checkpoints/hparam_$SLURM_ARRAY_TASK_ID \
-  --log_dir ~/ghost-network/logs \
+  --checkpoint_dir $CHECKPOINT_DIR \
+  --log_dir $SCRATCH/ghost-network/runs/batch_$SLURM_ARRAY_TASK_ID/logs \
   --device cuda \
-  --num_workers 8
+  --num_workers 8 \
+  --enable_implicit_links
 
 # Check exit status
 EXIT_CODE=$?

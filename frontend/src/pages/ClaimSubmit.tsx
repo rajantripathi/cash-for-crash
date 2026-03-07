@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { claimsApi, handleApiError } from '@/services/api'
 import type { ClaimSubmit } from '@/types'
 import { AlertCircle, CheckCircle, Loader2 } from 'lucide-react'
 
-type FormData = Omit<ClaimSubmit, 'witnesses'> & {
+type FormData = Omit<ClaimSubmit, 'claim_id' | 'witnesses'> & {
   witnesses: Array<{ relationship: string }>
 }
 
@@ -40,7 +40,6 @@ const initialFormData: FormData = {
 
 export default function ClaimSubmit() {
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
   const [formData, setFormData] = useState<FormData>(initialFormData)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
@@ -74,6 +73,7 @@ export default function ClaimSubmit() {
 
     // Convert to ClaimSubmit format
     const claimData: ClaimSubmit = {
+      claim_id: `CLM-${Date.now()}`,
       ...formData,
       amount: Number(formData.amount),
       estimated_damage: Number(formData.estimated_damage),
@@ -88,13 +88,18 @@ export default function ClaimSubmit() {
     scoreMutation.mutate(claimData)
   }
 
-  const updateField = (field: string, value: any, nested?: string) => {
+  const updateField = (
+    field: string,
+    value: string | number | undefined,
+    nested?: 'driver' | 'vehicle' | 'location' | 'repair_shop'
+  ) => {
     setFormData(prev => {
       if (nested) {
+        const nestedValue = prev[nested]
         return {
           ...prev,
           [nested]: {
-            ...prev[nested as keyof FormData],
+            ...(nestedValue && typeof nestedValue === 'object' ? nestedValue : {}),
             [field]: value,
           },
         }

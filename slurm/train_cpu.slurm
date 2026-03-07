@@ -24,21 +24,20 @@ echo "=========================================="
 # Load Python module
 module load cray-python/3.11.7
 
-# Activate conda environment
-source ~/miniconda3/etc/profile.d/conda.sh
-conda activate ghostnet
+# Activate venv
+source $HOME/.venvs/ghostnet-train/bin/activate
 
 # Set environment variables for CPU training
-export PYTHONPATH=~/ghost-network:$PYTHONPATH
+export PYTHONPATH=$SCRATCH/ghost-network/repo:$PYTHONPATH
 export OMP_NUM_THREADS=32
 export MKL_NUM_THREADS=32
 export OPENBLAS_NUM_THREADS=32
 
 # Change to project directory
-cd ~/ghost-network
+cd $SCRATCH/ghost-network/repo
 
 # Create necessary directories
-mkdir -p checkpoints logs
+mkdir -p $SCRATCH/ghost-network/runs/cpu_train
 
 # Display system info
 echo "CPU Info:"
@@ -53,17 +52,18 @@ echo "Starting CPU training..."
 echo "=========================================="
 
 # Run training with CPU-optimized settings
-DATA_PATH="${DATA_PATH:-$SCRATCH/data/claims.json}"
+DATA_PATH="${DATA_PATH:-$SCRATCH/ghost-network/data/processed/training_claims.json}"
 PRESET="${PRESET:-small}"  # Use smaller preset for CPU
 NUM_EPOCHS="${NUM_EPOCHS:-50}"
 
 srun python train_model.py \
   --data_path $DATA_PATH \
   --preset $PRESET \
-  --checkpoint_dir ~/ghost-network/checkpoints \
-  --log_dir ~/ghost-network/logs \
+  --checkpoint_dir $SCRATCH/ghost-network/runs/cpu_train/checkpoints \
+  --log_dir $SCRATCH/ghost-network/runs/cpu_train/logs \
   --device cpu \
-  --num_workers 16
+  --num_workers 16 \
+  --enable_implicit_links
 
 # Check exit status
 EXIT_CODE=$?

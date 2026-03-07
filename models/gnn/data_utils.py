@@ -224,19 +224,22 @@ class GraphDataModule:
         Returns:
             PyTorch Geometric Data object
         """
-        from torch_geometric.utils import from_networkx
+        from torch_geometric.data import Data
 
         cache_key = (feature_dim, add_self_loops)
         if cache_key in self._pytorch_data_cache:
             return self._pytorch_data_cache[cache_key]
 
-        # Convert to PyTorch Geometric
         nx_graph = self.graph_builder.graph.graph
-        data = from_networkx(nx_graph)
+        edges = list(nx_graph.edges())
+        if edges:
+            edge_index = torch.tensor(edges, dtype=torch.long).t().contiguous()
+        else:
+            edge_index = torch.empty((2, 0), dtype=torch.long)
 
-        # Add node features if not present
-        if not hasattr(data, 'x') or data.x is None:
-            data.x = self._build_node_features(nx_graph, feature_dim)
+        data = Data(edge_index=edge_index, num_nodes=nx_graph.number_of_nodes())
+
+        data.x = self._build_node_features(nx_graph, feature_dim)
 
         # Add self-loops
         if add_self_loops:

@@ -43,6 +43,10 @@ class HeterogeneousGraph:
         if node_id in self.node_indices[node_type]:
             return self.node_indices[node_type][node_id]
 
+        # Schema dataclasses already carry node_type; normalize it here so the
+        # graph insertion path has a single source of truth.
+        attributes.pop("node_type", None)
+
         # Create composite key for heterogeneous graph
         composite_id = f"{node_type.value}:{node_id}"
         global_idx = self.global_node_counter
@@ -203,7 +207,7 @@ class GraphBuilder:
         self.graph.add_node(
             claim_id,
             NodeType.CLAIM,
-            **claim_node.to_dict()
+            **self._node_attributes(claim_node.to_dict()),
         )
 
         # Add and connect driver
@@ -247,7 +251,11 @@ class GraphBuilder:
             claims_count=int(driver_data.get("claims_count", 0)),
         )
 
-        self.graph.add_node(driver_id, NodeType.DRIVER, **driver_node.to_dict())
+        self.graph.add_node(
+            driver_id,
+            NodeType.DRIVER,
+            **self._node_attributes(driver_node.to_dict()),
+        )
         self.graph.add_edge(claim_id, driver_id, NodeType.CLAIM, NodeType.DRIVER, EdgeType.FILED_BY)
 
     def _add_vehicle(self, claim_id: str, vehicle_data: Dict[str, Any]):
@@ -266,15 +274,19 @@ class GraphBuilder:
             category=vehicle_data.get("category"),
         )
 
-        self.graph.add_node(vehicle_id, NodeType.VEHICLE, **vehicle_node.to_dict())
+        self.graph.add_node(
+            vehicle_id,
+            NodeType.VEHICLE,
+            **self._node_attributes(vehicle_node.to_dict()),
+        )
         self.graph.add_edge(claim_id, vehicle_id, NodeType.CLAIM, NodeType.VEHICLE, EdgeType.INVOLVED)
 
         # Connect driver to vehicle if driver exists
         driver_idx = self.graph.get_node_index(claim_id, NodeType.CLAIM)
-        if driver_idx:
-            for _, neighbor, edge_data in self.graph.out_edges(driver_idx, data=True):
+        if driver_idx is not None:
+            for _, neighbor, edge_data in self.graph.graph.out_edges(driver_idx, data=True):
                 if edge_data.get("edge_type") == EdgeType.FILED_BY.value:
-                    neighbor_node = self.graph.nodes[neighbor]
+                    neighbor_node = self.graph.graph.nodes[neighbor]
                     if neighbor_node["node_type"] == NodeType.DRIVER.value:
                         driver_id = neighbor_node["original_id"]
                         self.graph.add_edge(
@@ -305,7 +317,11 @@ class GraphBuilder:
             zip_code=location_data.get("zip_code"),
         )
 
-        self.graph.add_node(location_id, NodeType.LOCATION, **location_node.to_dict())
+        self.graph.add_node(
+            location_id,
+            NodeType.LOCATION,
+            **self._node_attributes(location_node.to_dict()),
+        )
         self.graph.add_edge(claim_id, location_id, NodeType.CLAIM, NodeType.LOCATION, EdgeType.OCCURRED_AT)
 
     def _add_repair_shop(self, claim_id: str, shop_data: Dict[str, Any]):
@@ -324,7 +340,11 @@ class GraphBuilder:
             tier=shop_data.get("tier", "unknown"),
         )
 
-        self.graph.add_node(shop_id, NodeType.REPAIR_SHOP, **shop_node.to_dict())
+        self.graph.add_node(
+            shop_id,
+            NodeType.REPAIR_SHOP,
+            **self._node_attributes(shop_node.to_dict()),
+        )
         self.graph.add_edge(claim_id, shop_id, NodeType.CLAIM, NodeType.REPAIR_SHOP, EdgeType.ASSIGNED_TO)
 
     def _add_witness(self, claim_id: str, witness_data: Dict[str, Any]):
@@ -340,8 +360,19 @@ class GraphBuilder:
             relationship=witness_data.get("relationship"),
         )
 
-        self.graph.add_node(witness_id, NodeType.WITNESS, **witness_node.to_dict())
+        self.graph.add_node(
+            witness_id,
+            NodeType.WITNESS,
+            **self._node_attributes(witness_node.to_dict()),
+        )
         self.graph.add_edge(claim_id, witness_id, NodeType.CLAIM, NodeType.WITNESS, EdgeType.REPORTED_BY)
+
+    @staticmethod
+    def _node_attributes(attributes: Dict[str, Any]) -> Dict[str, Any]:
+        """Strip graph-managed keys from schema dictionaries before insertion."""
+        normalized = dict(attributes)
+        normalized.pop("node_type", None)
+        return normalized
 
     def generate_implicit_links(self):
         """

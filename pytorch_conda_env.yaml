@@ -1,0 +1,45 @@
+# Conda environment for Ghost Network training on Isambard AI
+# Based on official Isambard documentation for Arm64 + GH200 GPUs
+# Reference: https://docs.isambard.ac.uk/user-documentation/tutorials/distributed-training/
+
+name: ghostnet-train
+channels:
+  - conda-forge
+dependencies:
+  # Python runtime (use 3.11 for better compatibility)
+  - python=3.11
+
+  # PyTorch with CUDA support (from conda-forge, optimized for Arm64)
+  # Note: Let conda resolve the correct cuda version
+  - pytorch>=2.4.0
+  - torchvision
+  - pytorch-cuda>=12.0
+
+  # Core scientific computing
+  - numpy
+  - scipy
+  - pandas
+  - scikit-learn
+
+  # Graph processing
+  - networkx
+
+  # Utilities
+  - pyyaml
+  - requests
+  - tqdm
+
+  # Pip for packages not available via conda
+  - pip
+
+  # Pip packages (PyTorch Geometric and related)
+  - pip:
+      # Graph Neural Networks
+      - torch-geometric
+      - torch-scatter
+      - torch-sparse
+      - pyg-lib
+
+      # Optional: Additional ML libraries
+      - matplotlib
+      - seaborn

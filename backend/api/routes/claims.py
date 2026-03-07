@@ -557,7 +557,7 @@ def _count_shared_entities(claim_id: str, graph_builder: GraphBuilder) -> Dict[s
     }
 
     for entity_name, entity_type in entity_types.items():
-        for _, target, _ in graph_builder.graph.graph.out_edges(node_idx):
+        for _, target in graph_builder.graph.graph.out_edges(node_idx):
             target_data = graph_builder.graph.graph.nodes[target]
             if target_data.get("node_type") == entity_type.value:
                 # Count other claims connected to this entity

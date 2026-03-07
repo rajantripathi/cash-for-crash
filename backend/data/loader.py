@@ -11,8 +11,31 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 from datetime import datetime
+from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class LoadResult:
+    """
+    Result of loading claims from a data source.
+
+    Attributes:
+        claims: List of loaded claim dictionaries
+        source: Source identifier (file path, table name, etc.)
+        count: Number of claims loaded
+        errors: List of error messages encountered during loading
+    """
+    claims: List[Dict[str, Any]]
+    source: str
+    count: int
+    errors: List[str]
+
+    def __post_init__(self):
+        """Validate the load result."""
+        if self.count != len(self.claims):
+            self.count = len(self.claims)
 
 
 class ClaimDataLoader:

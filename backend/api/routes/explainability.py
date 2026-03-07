@@ -24,7 +24,8 @@ from backend.core.explainability import (
 )
 from backend.core.scorer import FraudScorer, FraudScore
 from backend.core.graph_builder import GraphBuilder
-from backend.api.auth import get_current_user, User
+from backend.api.auth import User
+from backend.api.routes.auth import get_current_user
 
 # Configure logging
 logger = logging.getLogger(__name__)

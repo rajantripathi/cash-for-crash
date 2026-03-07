@@ -23,18 +23,33 @@ echo "=========================================="
 
 if command -v module >/dev/null 2>&1; then
   module purge || true
-  module load python/3.11 2>/dev/null || true
+  module load cray-python/3.11.7 2>/dev/null || true
   module load cuda/12.1 2>/dev/null || true
 fi
 
-python3 -m venv "$VENV_DIR"
+# Use craython if available, otherwise python3
+if command -v craython >/dev/null 2>&1; then
+  craython -m venv "$VENV_DIR"
+else
+  python3 -m venv "$VENV_DIR"
+fi
 source "$VENV_DIR/bin/activate"
 
-python -m pip install --upgrade pip setuptools wheel
+# Upgrade pip to latest version first (required for PyTorch wheel index)
+python -m pip install --upgrade pip>=24.0
+python -m pip install --upgrade setuptools wheel
 
-python -m pip install --index-url "$TORCH_WHL_INDEX" torch torchvision torchaudio
-python -m pip install pyg-lib torch-scatter torch-sparse torch-cluster torch-spline-conv -f "$PYG_WHL_URL"
+# Install PyTorch with newer pip (simplified version that works on ARM64)
+python -m pip install torch torchvision torchaudio --index-url "$TORCH_WHL_INDEX"
+
+# Install PyTorch Geometric - use pip which will auto-detect correct version
+# Skip pyg-lib and other compiled extensions on ARM64 to avoid compatibility issues
 python -m pip install torch-geometric
+
+# Training-only dependencies. Keep API/runtime packages out of the cluster env.
+python -m pip install \
+  numpy pandas scipy scikit-learn networkx python-louvain igraph \
+  pyyaml python-dotenv tqdm requests httpx tensorboard
 
 # Training-only dependencies. Keep API/runtime packages out of the cluster env.
 python -m pip install \

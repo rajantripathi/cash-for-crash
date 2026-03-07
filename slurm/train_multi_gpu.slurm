@@ -49,8 +49,8 @@ echo "=========================================="
 
 if command -v module >/dev/null 2>&1; then
   module purge || true
-  module load python/3.11 2>/dev/null || true
-  module load cuda/12.1 2>/dev/null || true
+  module load cray-python/3.11.7 2>/dev/null || true
+  module load cpe-cuda/25.03 2>/dev/null || true
 fi
 
 source "$VENV_DIR/bin/activate"

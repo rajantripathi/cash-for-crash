@@ -47,6 +47,14 @@ class SchedulerType(str, Enum):
     NONE = "none"
 
 
+class EnsembleMethod(str, Enum):
+    """Ensemble methods for model combination."""
+    VOTING = "voting"
+    WEIGHTED = "weighted"
+    STACKING = "stacking"
+    AVERAGING = "averaging"
+
+
 @dataclass
 class HyperparameterConfig:
     """
@@ -760,7 +768,7 @@ class ModelTracker:
         Returns:
             Version ID
         """
-        version_id = f"{model_id}_{int(time.time())"
+        version_id = f"{model_id}_{int(time.time())}"
 
         model_info = {
             "version_id": version_id,
