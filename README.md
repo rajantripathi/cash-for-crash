@@ -50,24 +50,39 @@ docker-compose up -d
 ### Local Development
 
 ```bash
-# Install dependencies
-python -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
+# Backend
+cp .env.example .env
+./.venv/bin/uvicorn backend.api.main:app --host 127.0.0.1 --port 8000
 
-# Start Neo4j (using Docker)
-docker run -d \
-  --name neo4j \
-  -p 7474:7474 -p 7687:7687 \
-  -e NEO4J_AUTH=neo4j/<strong-password> \
-  neo4j:5.15-community
-
-# Start ChromaDB
-docker run -d --name chromadb -p 8001:8000 chromadb/chroma:0.4.22
-
-# Run API
-uvicorn backend.api.main:app --reload
+# Frontend
+cd frontend
+npm install
+npm run dev -- --host 127.0.0.1
 ```
+
+Validated local dev URLs on 2026-03-07:
+
+- Frontend: `http://127.0.0.1:3000`
+- Backend: `http://127.0.0.1:8000`
+
+Validated local smoke test:
+
+```bash
+./scripts/smoke_test.sh
+```
+
+Validated frontend login used during local testing:
+
+- Username: `networkdemo`
+- Password: `TestPass123!`
+
+The local frontend graph view is claim-centric. After login, submit a claim and open:
+
+```text
+/network/<claimId>
+```
+
+This renders the backend network from `GET /api/v1/claims/{claimId}/network`. It does not render learned GNN internals from Isambard training runs.
 
 ## API Endpoints
 
@@ -81,7 +96,7 @@ curl -X POST http://localhost:8000/api/v1/claims/score \
 curl http://localhost:8000/api/v1/investigation/{claim_id}
 
 # Get network visualization data
-curl http://localhost:8000/api/v1/network/{claim_id}
+curl http://localhost:8000/api/v1/claims/{claim_id}/network
 ```
 
 ## Graph Schema

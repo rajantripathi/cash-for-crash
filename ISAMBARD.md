@@ -40,6 +40,17 @@ Guide for deploying and training Ghost Network GNN models on the Isambard AI sup
 
 ## Quick Start
 
+Latest verified status on 2026-03-07:
+
+- Quick GPU smoke training completed successfully.
+- Successful Slurm job: `2669754`
+- Summary metrics:
+  - best epoch: `4`
+  - best val loss: `0.5147`
+  - test AUC: `0.4817`
+
+Treat that run as environment and pipeline validation, not as a model-quality signoff.
+
 ### 1. Initial Setup (run once)
 
 From your local machine:
