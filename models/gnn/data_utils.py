@@ -7,9 +7,11 @@ for GNN training.
 
 import logging
 import random
+import hashlib
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any, Union
 from dataclasses import dataclass
+from datetime import datetime
 
 import numpy as np
 import torch
@@ -138,6 +140,8 @@ class GraphDataModule:
             enable_implicit_links=enable_implicit_links,
             max_graph_size=max_graph_size
         )
+        self.claim_labels: Dict[str, int] = {}
+        self._pytorch_data_cache: Dict[Tuple[int, bool], Data] = {}
         self._build_graph()
 
         # Prepare splits
@@ -151,9 +155,9 @@ class GraphDataModule:
 
     def _load_claims_from_file(self, path: str) -> List[Dict[str, Any]]:
         """Load claims from JSON file."""
-        loader = ClaimDataLoader(validate_schema=True, anonymize_pii=True)
-        claims, result = loader.from_json(path)
-        logger.info(f"Loaded {result.successful}/{result.total_loaded} claims from {path}")
+        loader = ClaimDataLoader()
+        claims = loader.from_json(path)
+        logger.info(f"Loaded {len(claims)} claims from {path}")
         return claims
 
     def _build_graph(self):
@@ -163,6 +167,11 @@ class GraphDataModule:
         for claim in self.raw_claims:
             try:
                 self.graph_builder.add_claim(claim)
+                claim_id = claim.get("claim_id") or claim.get("id")
+                if claim_id:
+                    self.claim_labels[claim_id] = int(
+                        claim.get("fraud_label", claim.get("is_fraud", 0))
+                    )
             except Exception as e:
                 logger.warning(f"Failed to add claim {claim.get('claim_id')}: {e}")
 
@@ -171,11 +180,11 @@ class GraphDataModule:
             self.graph_builder.generate_implicit_links()
 
         # Get claim IDs
-        self.claim_ids = list(self.graph_builder.claim_nodes.keys())
+        self.claim_ids = list(self.graph_builder.graph.node_indices[NodeType.CLAIM].keys())
 
         logger.info(
-            f"Graph built: {self.graph_builder.graph.number_of_nodes()} nodes, "
-            f"{self.graph_builder.graph.number_of_edges()} edges"
+            f"Graph built: {self.graph_builder.graph.graph.number_of_nodes()} nodes, "
+            f"{self.graph_builder.graph.graph.number_of_edges()} edges"
         )
 
     def _create_splits(self):
@@ -215,17 +224,22 @@ class GraphDataModule:
         Returns:
             PyTorch Geometric Data object
         """
-        import torch
-        from torch_geometric.utils import from_networkx
+        from torch_geometric.data import Data
 
-        # Convert to PyTorch Geometric
-        nx_graph = self.graph_builder.graph
-        data = from_networkx(nx_graph)
+        cache_key = (feature_dim, add_self_loops)
+        if cache_key in self._pytorch_data_cache:
+            return self._pytorch_data_cache[cache_key]
 
-        # Add node features if not present
-        if not hasattr(data, 'x') or data.x is None:
-            num_nodes = data.num_nodes
-            data.x = torch.randn(num_nodes, feature_dim)
+        nx_graph = self.graph_builder.graph.graph
+        edges = list(nx_graph.edges())
+        if edges:
+            edge_index = torch.tensor(edges, dtype=torch.long).t().contiguous()
+        else:
+            edge_index = torch.empty((2, 0), dtype=torch.long)
+
+        data = Data(edge_index=edge_index, num_nodes=nx_graph.number_of_nodes())
+
+        data.x = self._build_node_features(nx_graph, feature_dim)
 
         # Add self-loops
         if add_self_loops:
@@ -238,7 +252,104 @@ class GraphDataModule:
             if edge_attr is not None:
                 data.edge_attr = edge_attr
 
+        self._pytorch_data_cache[cache_key] = data
         return data
+
+    def _build_node_features(self, graph, feature_dim: int) -> torch.Tensor:
+        """Create deterministic node features from graph attributes."""
+        feature_rows = []
+        node_types = list(NodeType)
+        explicit_feature_count = len(node_types) + 9
+        hashed_dim = max(feature_dim - explicit_feature_count, 0)
+
+        for _, attributes in graph.nodes(data=True):
+            row = torch.zeros(feature_dim, dtype=torch.float32)
+            node_type = attributes.get("node_type", NodeType.CLAIM.value)
+
+            for idx, enum_value in enumerate(node_types):
+                row[idx] = 1.0 if node_type == enum_value.value else 0.0
+
+            explicit_values = [
+                self._scale_numeric(attributes.get("amount"), 100_000.0),
+                self._scale_numeric(attributes.get("estimated_damage"), 50_000.0),
+                self._scale_numeric(attributes.get("age"), 100.0),
+                self._scale_numeric(attributes.get("risk_score"), 1.0),
+                self._scale_numeric(attributes.get("claims_count"), 25.0),
+                self._scale_numeric(attributes.get("year"), 2050.0),
+                self._scale_numeric(attributes.get("latitude"), 90.0),
+                self._scale_numeric(attributes.get("longitude"), 180.0),
+                self._date_feature(attributes.get("claim_date") or attributes.get("reported_date")),
+            ]
+
+            offset = len(node_types)
+            for idx, value in enumerate(explicit_values):
+                target = offset + idx
+                if target >= feature_dim:
+                    break
+                row[target] = value
+
+            if hashed_dim > 0:
+                stable_key = str(attributes.get("node_id") or attributes.get("original_id") or "")
+                hashed_values = self._hashed_feature_vector(
+                    stable_key=stable_key,
+                    node_type=node_type,
+                    feature_dim=hashed_dim,
+                )
+                row[explicit_feature_count : explicit_feature_count + hashed_dim] = hashed_values
+
+            feature_rows.append(row)
+
+        return torch.stack(feature_rows) if feature_rows else torch.empty((0, feature_dim))
+
+    def _hashed_feature_vector(
+        self,
+        *,
+        stable_key: str,
+        node_type: str,
+        feature_dim: int,
+    ) -> torch.Tensor:
+        """Generate a deterministic dense feature tail from stable identifiers."""
+        values = []
+        seed_material = f"{node_type}:{stable_key}".encode("utf-8")
+        counter = 0
+
+        while len(values) < feature_dim:
+            digest = hashlib.sha256(seed_material + str(counter).encode("utf-8")).digest()
+            for byte in digest:
+                values.append((byte / 127.5) - 1.0)
+                if len(values) == feature_dim:
+                    break
+            counter += 1
+
+        return torch.tensor(values, dtype=torch.float32)
+
+    @staticmethod
+    def _scale_numeric(value: Any, scale: float) -> float:
+        """Bound numeric features to a stable training range."""
+        if value in (None, ""):
+            return 0.0
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError):
+            return 0.0
+        if scale == 0:
+            return numeric
+        return max(min(numeric / scale, 1.0), -1.0)
+
+    @staticmethod
+    def _date_feature(value: Any) -> float:
+        """Encode dates as a normalized ordinal feature."""
+        if value in (None, ""):
+            return 0.0
+        if isinstance(value, datetime):
+            parsed = value
+        else:
+            text = str(value).replace("Z", "+00:00")
+            try:
+                parsed = datetime.fromisoformat(text)
+            except ValueError:
+                return 0.0
+        return max(min((parsed.toordinal() - 730120) / 3650.0, 1.0), -1.0)
 
     def get_claim_mask(self, split: str = "all") -> torch.Tensor:
         """
@@ -262,22 +373,43 @@ class GraphDataModule:
         if indices is None:
             raise ValueError(f"Unknown split: {split}")
 
-        # Get global claim node indices
-        claim_node_indices = []
-        for idx in indices:
-            claim_id = self.claim_ids[idx]
-            node_idx = self.graph_builder._get_node_index(
-                NodeType.CLAIM, claim_id
-            )
-            if node_idx is not None:
-                claim_node_indices.append(node_idx)
+        claim_node_indices = self.get_claim_node_indices(split)
 
         # Create mask
-        num_nodes = self.graph_builder.graph.number_of_nodes()
+        num_nodes = self.graph_builder.graph.graph.number_of_nodes()
         mask = torch.zeros(num_nodes, dtype=torch.bool)
         mask[claim_node_indices] = True
 
         return mask
+
+    def get_claim_node_indices(self, split: str = "all") -> List[int]:
+        """
+        Get global graph node indices for claim nodes in a split.
+
+        Args:
+            split: One of "train", "val", "test", or "all"
+
+        Returns:
+            List of graph node indices for claims in the split
+        """
+        indices = {
+            "train": self.train_indices,
+            "val": self.val_indices,
+            "test": self.test_indices,
+            "all": list(range(len(self.claim_ids))),
+        }.get(split)
+
+        if indices is None:
+            raise ValueError(f"Unknown split: {split}")
+
+        claim_node_indices = []
+        for idx in indices:
+            claim_id = self.claim_ids[idx]
+            node_idx = self.graph_builder.graph.get_node_index(claim_id, NodeType.CLAIM)
+            if node_idx is not None:
+                claim_node_indices.append(node_idx)
+
+        return claim_node_indices
 
     def get_labels(self, split: str = "all") -> torch.Tensor:
         """
@@ -304,9 +436,7 @@ class GraphDataModule:
         labels = []
         for idx in indices:
             claim_id = self.claim_ids[idx]
-            claim_node = self.graph_builder.claim_nodes[claim_id]
-            # Use is_fraud label if available, otherwise 0
-            label = getattr(claim_node, 'is_fraud', 0)
+            label = self.claim_labels.get(claim_id, 0)
             labels.append(label)
 
         return torch.tensor(labels, dtype=torch.long)

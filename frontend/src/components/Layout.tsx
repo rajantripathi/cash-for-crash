@@ -1,4 +1,5 @@
-import { Link, useLocation, useState } from 'react-router-dom'
+import { useState } from 'react'
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { cn } from '@/utils/cn'
 import { ThemeToggle } from './ThemeToggle'
 import {
@@ -10,6 +11,7 @@ import {
   Settings,
   Menu,
   X,
+  LogOut,
 } from 'lucide-react'
 
 const navigation = [
@@ -20,13 +22,17 @@ const navigation = [
   { name: 'Settings', href: '/settings', icon: Settings },
 ]
 
-interface LayoutProps {
-  children: React.ReactNode
-}
-
-export default function Layout({ children }: LayoutProps) {
+export default function Layout() {
   const location = useLocation()
+  const navigate = useNavigate()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+
+  const logout = () => {
+    sessionStorage.removeItem('auth_token')
+    localStorage.removeItem('auth_token')
+    localStorage.removeItem('refresh_token')
+    navigate('/login', { replace: true })
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 transition-colors">
@@ -70,6 +76,13 @@ export default function Layout({ children }: LayoutProps) {
               {/* Theme Toggle */}
               <div className="flex items-center gap-1 border-l border-gray-200 dark:border-gray-700 pl-2 ml-2">
                 <ThemeToggle />
+                <button
+                  onClick={logout}
+                  className="flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Logout
+                </button>
               </div>
             </nav>
 
@@ -113,6 +126,13 @@ export default function Layout({ children }: LayoutProps) {
               })}
               <div className="border-t border-gray-200 dark:border-gray-700 pt-2 mt-2">
                 <ThemeToggle />
+                <button
+                  onClick={logout}
+                  className="mt-2 flex w-full items-center gap-3 px-3 py-2 rounded-md text-sm font-medium text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700"
+                >
+                  <LogOut className="w-5 h-5" />
+                  Logout
+                </button>
               </div>
             </nav>
           </div>
@@ -121,7 +141,7 @@ export default function Layout({ children }: LayoutProps) {
 
       {/* Main content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {children}
+        <Outlet />
       </main>
 
       {/* Footer */}

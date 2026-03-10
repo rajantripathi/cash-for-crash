@@ -28,7 +28,7 @@ const api = axios.create({
 api.interceptors.request.use(
   (config) => {
     // Add auth token if available
-    const token = localStorage.getItem('auth_token');
+    const token = sessionStorage.getItem('auth_token') || localStorage.getItem('auth_token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -109,6 +109,18 @@ export const claimsApi = {
    */
   async deleteClaim(claimId: string): Promise<void> {
     await api.delete(`/claims/${claimId}`);
+  },
+};
+
+export const authApi = {
+  async login(username: string, password: string): Promise<{
+    access_token: string;
+    refresh_token: string;
+    token_type: string;
+    expires_in: number;
+  }> {
+    const response = await api.post('/auth/login', { username, password });
+    return response.data;
   },
 };
 

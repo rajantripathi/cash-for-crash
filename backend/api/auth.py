@@ -5,6 +5,7 @@ Provides JWT-based authentication and role-based access control.
 """
 
 import logging
+import os
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timedelta
 from dataclasses import dataclass
@@ -26,7 +27,7 @@ class UserRole(str, Enum):
 
 
 # JWT Configuration
-SECRET_KEY = "your-secret-key-change-in-production"  # Should come from env
+SECRET_KEY = os.getenv("JWT_SECRET_KEY")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
 REFRESH_TOKEN_EXPIRE_DAYS = 7
@@ -302,13 +303,15 @@ class InMemoryUserStore:
     """
 
     def __init__(self):
-        # Default admin user
-        admin_password_hash = get_password_hash("admin123")
+        self.users: Dict[str, Dict[str, Any]] = {}
 
-        self.users: Dict[str, Dict[str, Any]] = {
-            "admin": {
+        # Optional bootstrap admin account for local development
+        bootstrap_admin_password = os.getenv("BOOTSTRAP_ADMIN_PASSWORD")
+        if bootstrap_admin_password:
+            admin_password_hash = get_password_hash(bootstrap_admin_password)
+            self.users["admin"] = {
                 "user_id": "admin",
-                "email": "admin@ghostnetwork.com",
+                "email": os.getenv("BOOTSTRAP_ADMIN_EMAIL", "admin@ghostnetwork.local"),
                 "username": "admin",
                 "full_name": "System Administrator",
                 "password_hash": admin_password_hash,
@@ -316,7 +319,7 @@ class InMemoryUserStore:
                 "is_active": True,
                 "created_at": datetime.utcnow(),
             }
-        }
+            logger.warning("Bootstrapped admin account from environment variable")
 
     def get_user(self, username: str) -> Optional[User]:
         """Get a user by username."""
@@ -399,3 +402,7 @@ class InMemoryUserStore:
 
 # Global user store instance
 user_store = InMemoryUserStore()
+
+if not SECRET_KEY:
+    SECRET_KEY = os.urandom(32).hex()
+    logger.warning("JWT_SECRET_KEY not set. Using ephemeral key; tokens will reset on restart.")

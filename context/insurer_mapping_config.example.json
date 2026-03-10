@@ -1,0 +1,92 @@
+{
+  "field_map": {
+    "claim_id": "claim.claim_id",
+    "policy_number": "claim.policy_number",
+    "claim_date": "claim.loss_date",
+    "reported_date": "claim.reported_timestamp",
+    "claim_type": "claim.claim_type_code",
+    "status": "claim.status_code",
+    "amount": "claim.incurred_amount",
+    "estimated_damage": "claim.estimated_damage_amount",
+    "driver.driver_id": "driver.driver_party_id",
+    "driver.age": "driver.age_at_loss",
+    "_driver_date_of_birth": "driver.date_of_birth",
+    "driver.license_number": "driver.license_number",
+    "driver.risk_score": "driver.risk_score",
+    "driver.claims_count": "driver.prior_claims_count",
+    "vehicle.vehicle_id": "vehicle.vehicle_party_id",
+    "vehicle.vin": "vehicle.vin",
+    "vehicle.make": "vehicle.make",
+    "vehicle.model": "vehicle.model",
+    "vehicle.year": "vehicle.model_year",
+    "vehicle.category": "vehicle.body_style",
+    "location.location_id": "loss_location.location_id",
+    "location.latitude": "loss_location.latitude",
+    "location.longitude": "loss_location.longitude",
+    "location.city": "loss_location.city",
+    "location.state": "loss_location.state",
+    "location.zip_code": "loss_location.zip_code",
+    "repair_shop.shop_id": "vendor.vendor_id",
+    "repair_shop.name": "vendor.vendor_name",
+    "repair_shop.address": "vendor.address_line_1",
+    "repair_shop.city": "vendor.city",
+    "repair_shop.state": "vendor.state",
+    "repair_shop.tier": "vendor.vendor_tier"
+  },
+  "defaults": {
+    "status": "pending",
+    "claim_type": "other",
+    "driver.risk_score": 0.0,
+    "driver.claims_count": 0,
+    "repair_shop.tier": "unknown"
+  },
+  "claim_type_map": {
+    "collision": "collision",
+    "auto_collision": "collision",
+    "comp": "comprehensive",
+    "comprehensive": "comprehensive",
+    "liability": "liability",
+    "um": "uninsured_motorist",
+    "uninsured_motorist": "uninsured_motorist",
+    "pip": "personal_injury_protection",
+    "personal_injury_protection": "personal_injury_protection",
+    "other": "other"
+  },
+  "status_map": {
+    "open": "pending",
+    "pending": "pending",
+    "siu_review": "under_investigation",
+    "under_investigation": "under_investigation",
+    "approved": "approved",
+    "denied": "denied",
+    "paid": "paid",
+    "flagged": "flagged"
+  },
+  "pii_tokenize_fields": [
+    "driver.license_number",
+    "vehicle.vin",
+    "witnesses.contact_info"
+  ],
+  "labels": {
+    "confirmed_field": "labels.confirmed_fraud",
+    "confirmed_positive_values": ["1", "true", "y", "yes", "fraud"],
+    "siu_field": "labels.siu_outcome_code",
+    "siu_positive_values": ["confirmed_fraud", "suspected_fraud", "fraud_ring"],
+    "denial_reason_field": "labels.denial_reason_code",
+    "denial_reason_positive_values": ["misrepresentation", "staged_loss", "false_statement"],
+    "suspicious_flag_field": "labels.suspicious_flag",
+    "suspicious_positive_values": ["1", "true", "y", "yes"],
+    "negative_field": "labels.claim_outcome_code",
+    "negative_values": ["paid", "closed_clean", "closed_no_issue"],
+    "maturity_field": "labels.days_since_close",
+    "min_maturity_days": 90,
+    "weak_positive_confidence": 0.8,
+    "weak_negative_confidence": 0.6
+  },
+  "witness_list_field": "claim.witnesses_json",
+  "witness_field_map": {
+    "witness_id": "witness.witness_id",
+    "contact_info": "witness.contact_info",
+    "relationship": "witness.relationship"
+  }
+}

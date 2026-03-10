@@ -119,6 +119,7 @@ class TrainingConfig:
     batch_size: int = 64
     num_neighbors: List[int] = field(default_factory=lambda: [25, 10])
     max_graph_size: int = 100000
+    enable_implicit_links: bool = True
 
     # Training settings
     num_epochs: int = 100
@@ -149,6 +150,9 @@ class TrainingConfig:
     device: str = "auto"
     num_workers: int = 4
     pin_memory: bool = True
+    distributed_backend: str = "nccl"
+    master_port: int = 29500
+    run_name: Optional[str] = None
 
     # Reproducibility
     random_seed: int = 42
@@ -184,6 +188,7 @@ class TrainingConfig:
             "batch_size": self.batch_size,
             "num_neighbors": self.num_neighbors,
             "max_graph_size": self.max_graph_size,
+            "enable_implicit_links": self.enable_implicit_links,
             "num_epochs": self.num_epochs,
             "learning_rate": self.learning_rate,
             "weight_decay": self.weight_decay,
@@ -201,6 +206,9 @@ class TrainingConfig:
             "device": self.device,
             "num_workers": self.num_workers,
             "pin_memory": self.pin_memory,
+            "distributed_backend": self.distributed_backend,
+            "master_port": self.master_port,
+            "run_name": self.run_name,
             "random_seed": self.random_seed,
         }
 
@@ -258,7 +266,11 @@ def create_config_from_preset(preset: str, **overrides) -> TrainingConfig:
     config_dict = PRESETS[preset].copy()
     config_dict.update(overrides)
 
-    return TrainingConfig(**config_dict)
+    # Filter to only TrainingConfig fields (exclude ModelConfig fields)
+    model_fields = {f.name for f in ModelConfig.__dataclass_fields__.values()}
+    filtered_dict = {k: v for k, v in config_dict.items() if k not in model_fields}
+
+    return TrainingConfig(**filtered_dict)
 
 
 def create_model_config_from_preset(preset: str, **overrides) -> ModelConfig:

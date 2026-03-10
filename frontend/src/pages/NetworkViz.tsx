@@ -3,8 +3,8 @@ import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import * as d3 from 'd3'
 import { claimsApi } from '@/services/api'
-import type { NetworkNode, NetworkEdge, ClaimScore, RiskLevel } from '@/types'
-import { AlertTriangle, ArrowLeft, RefreshCw } from 'lucide-react'
+import type { NetworkNode } from '@/types'
+import { ArrowLeft, RefreshCw } from 'lucide-react'
 
 export default function NetworkViz() {
   const { claimId } = useParams<{ claimId: string }>()
@@ -12,16 +12,9 @@ export default function NetworkViz() {
   const svgRef = useRef<SVGSVGElement>(null)
   const [selectedNode, setSelectedNode] = useState<NetworkNode | null>(null)
 
-  const { data: score, isLoading: scoreLoading } = useQuery({
-    queryKey: ['claim', claimId, 'score'],
-    queryFn: () => claimsApi.scoreClaim({
-      policy_number: claimId || '',
-      claim_date: new Date().toISOString(),
-      claim_type: 'collision',
-      amount: 0,
-      estimated_damage: 0,
-      location: { latitude: 0, longitude: 0 },
-    }),
+  const { data: claim, isLoading: claimLoading } = useQuery({
+    queryKey: ['claim', claimId],
+    queryFn: () => claimsApi.getClaim(claimId!),
     enabled: !!claimId,
   })
 
@@ -94,13 +87,13 @@ export default function NetworkViz() {
     // Node circles
     node.append('circle')
       .attr('r', 20)
-      .attr('fill', (d: any) => getNodeColor(d.type))
+      .attr('fill', (d: any) => getNodeColor(d.node_type || d.type))
       .attr('stroke', '#fff')
       .attr('stroke-width', 2)
 
     // Node labels
     node.append('text')
-      .text((d: any) => d.label?.substring(0, 10) || d.id.substring(0, 8))
+      .text((d: any) => (d.original_id || d.label || d.id).substring(0, 12))
       .attr('x', 0)
       .attr('y', 30)
       .attr('text-anchor', 'middle')
@@ -108,7 +101,7 @@ export default function NetworkViz() {
       .attr('fill', '#475569')
 
     // Node click handler
-    node.on('click', (event, d: any) => {
+    node.on('click', (_, d: any) => {
       setSelectedNode(d)
     })
 
@@ -141,7 +134,7 @@ export default function NetworkViz() {
     return colors[type] || '#6b7280'
   }
 
-  if (scoreLoading || networkLoading) {
+  if (claimLoading || networkLoading) {
     return (
       <div className="flex items-center justify-center h-96">
         <div className="text-center">
@@ -171,57 +164,26 @@ export default function NetworkViz() {
       </div>
 
       {/* Risk Score */}
-      {score && (
-        <div className={cn(
-          'card border-l-4',
-          score.risk_level === 'HIGH' ? 'border-danger-500' :
-          score.risk_level === 'MEDIUM' ? 'border-warning-500' :
-          'border-success-500'
-        )}>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <div className={cn(
-                'w-12 h-12 rounded-full flex items-center justify-center',
-                score.risk_level === 'HIGH' ? 'bg-danger-100' :
-                score.risk_level === 'MEDIUM' ? 'bg-warning-100' :
-                'bg-success-100'
-              )}>
-                <AlertTriangle className={cn(
-                  'w-6 h-6',
-                  score.risk_level === 'HIGH' ? 'text-danger-600' :
-                  score.risk_level === 'MEDIUM' ? 'text-warning-600' :
-                  'text-success-600'
-                )} />
-              </div>
-              <div>
-                <div className="text-sm text-gray-600">Risk Assessment</div>
-                <div className="text-2xl font-bold text-gray-900">
-                  {score.risk_level} Risk
-                </div>
-              </div>
+      {claim && (
+        <div className="card">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div>
+              <div className="text-sm text-gray-600">Claim ID</div>
+              <div className="text-lg font-semibold text-gray-900">{claim.claim_id}</div>
             </div>
-            <div className="text-right">
-              <div className="text-sm text-gray-600">Fraud Probability</div>
-              <div className="text-2xl font-bold text-gray-900">
-                {(score.fraud_probability * 100).toFixed(1)}%
-              </div>
+            <div>
+              <div className="text-sm text-gray-600">Policy</div>
+              <div className="text-lg font-semibold text-gray-900">{claim.policy_number}</div>
+            </div>
+            <div>
+              <div className="text-sm text-gray-600">Amount</div>
+              <div className="text-lg font-semibold text-gray-900">${claim.amount.toLocaleString()}</div>
+            </div>
+            <div>
+              <div className="text-sm text-gray-600">Status</div>
+              <div className="text-lg font-semibold text-gray-900">{claim.status}</div>
             </div>
           </div>
-
-          {/* Primary Factors */}
-          {score.primary_factors.length > 0 && (
-            <div className="mt-4 pt-4 border-t border-gray-200">
-              <div className="text-sm font-medium text-gray-700 mb-2">Key Risk Factors:</div>
-              <ul className="space-y-1">
-                {score.primary_factors.map((factor, i) => (
-                  <li key={i} className="text-sm text-gray-600 flex items-center gap-2">
-                    <span className="w-1.5 h-1.5 rounded-full bg-primary-500" />
-                    {factor}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
         </div>
       )}
 
@@ -273,18 +235,28 @@ export default function NetworkViz() {
             <span className="text-sm text-gray-600">Witness</span>
           </div>
         </div>
+
+        {selectedNode && (
+          <div className="mt-6 rounded-lg border border-gray-200 bg-white p-4">
+            <div className="text-sm text-gray-600">Selected Node</div>
+            <div className="mt-1 text-lg font-semibold text-gray-900">
+              {selectedNode.original_id || selectedNode.id}
+            </div>
+            <div className="mt-1 text-sm text-gray-500">{selectedNode.node_type || selectedNode.type}</div>
+          </div>
+        )}
       </div>
 
       {/* Selected Node Details */}
       {selectedNode && (
         <div className="card">
           <h3 className="text-lg font-semibold text-gray-900 mb-4">
-            Node Details: {selectedNode.label}
+            Node Details: {selectedNode.original_id || selectedNode.label || selectedNode.id}
           </h3>
           <div className="space-y-2">
             <div className="text-sm">
               <span className="font-medium text-gray-700">Type:</span>{' '}
-              <span className="text-gray-900 capitalize">{selectedNode.type}</span>
+              <span className="text-gray-900 capitalize">{selectedNode.node_type || selectedNode.type}</span>
             </div>
             <div className="text-sm">
               <span className="font-medium text-gray-700">ID:</span>{' '}
@@ -308,8 +280,4 @@ export default function NetworkViz() {
       )}
     </div>
   )
-}
-
-function cn(...classes: (string | undefined | null | false)[]) {
-  return classes.filter(Boolean).join(' ')
 }

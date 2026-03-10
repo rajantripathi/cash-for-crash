@@ -10,6 +10,7 @@ This API provides endpoints for:
 - Health and status monitoring
 """
 
+import importlib
 import time
 from contextlib import asynccontextmanager
 from typing import Dict, Any
@@ -23,8 +24,9 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.api.schemas.claim import HealthResponse, ErrorResponse
-from backend.api.routes import claims, auth, batch, websocket as ws_router, explainability
 from backend.api.routes.auth import get_current_user, get_optional_user
+import backend.api.routes.auth as auth_router
+import backend.api.routes.websocket as ws_router
 
 # Configure logging
 logging.basicConfig(
@@ -32,6 +34,19 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
+
+def _load_optional_router(module_name: str):
+    """Load optional routers without breaking auth-only startup."""
+    try:
+        return importlib.import_module(module_name)
+    except ModuleNotFoundError as exc:
+        logger.warning("%s unavailable during startup: %s", module_name, exc)
+        return None
+
+
+claims = _load_optional_router("backend.api.routes.claims")
+batch = _load_optional_router("backend.api.routes.batch")
+explainability = _load_optional_router("backend.api.routes.explainability")
 
 # Track application start time for uptime calculation
 _app_start_time = time.time()
@@ -80,22 +95,16 @@ async def lifespan(app: FastAPI):
     logger.info("Starting Ghost Network API...")
     logger.info(f"Version: {API_VERSION}")
 
-    # Initialize global components
+    # Initialize components needed for lightweight API startup first.
+    from backend.core.cache import init_cache
+    import os
+
+    redis_host = os.getenv("REDIS_HOST", "localhost")
+    redis_port = int(os.getenv("REDIS_PORT", "6379"))
+    redis_db = int(os.getenv("REDIS_DB", "0"))
+    redis_password = os.getenv("REDIS_PASSWORD")
+
     try:
-        from backend.core.graph_builder import GraphBuilder
-        from backend.core.scorer import FraudScorer
-        from backend.core.gnn_model import GNNWrapper
-        from backend.core.cache import init_cache
-        from backend.core.batch_processor import BatchScorer
-        from backend.api.routes.batch import set_batch_scorer
-        import os
-
-        # Initialize Redis cache
-        redis_host = os.getenv("REDIS_HOST", "localhost")
-        redis_port = int(os.getenv("REDIS_PORT", "6379"))
-        redis_db = int(os.getenv("REDIS_DB", "0"))
-        redis_password = os.getenv("REDIS_PASSWORD")
-
         cache = init_cache(
             host=redis_host,
             port=redis_port,
@@ -106,15 +115,20 @@ async def lifespan(app: FastAPI):
             logger.info(f"Redis cache initialized at {redis_host}:{redis_port}/{redis_db}")
         else:
             logger.warning("Redis cache initialization failed, caching disabled")
+    except Exception as e:
+        logger.warning(f"Cache initialization skipped: {e}")
 
-        # Initialize graph builder (will be created on first use)
-        logger.info("Graph builder initialized")
+    # Initialize optional scoring stack without blocking auth/websocket routes.
+    try:
+        from backend.core.graph_builder import GraphBuilder
+        from backend.core.scorer import FraudScorer
+        from backend.core.gnn_model import GNNWrapper
+        from backend.core.batch_processor import BatchScorer
+        from backend.api.routes.batch import set_batch_scorer
 
-        # Initialize batch scorer
-        # Create instances for batch processing
         graph_builder = GraphBuilder(enable_implicit_links=True)
-        gnn_model = GNNWrapper()  # Will use default config
-        fraud_scorer = FraudScorer(gnn_model=gnn_model)
+        gnn_model = GNNWrapper()
+        fraud_scorer = FraudScorer(gnn_wrapper=gnn_model)
 
         batch_scorer = BatchScorer(
             graph_builder=graph_builder,
@@ -123,14 +137,10 @@ async def lifespan(app: FastAPI):
         )
         set_batch_scorer(batch_scorer)
         logger.info("Batch scorer initialized")
-
-        # TODO: Load pretrained GNN model if available
-        # TODO: Connect to Neo4j for graph persistence
-        # TODO: Initialize RAG vector store
-
+    except ModuleNotFoundError as e:
+        logger.warning("Optional scoring stack unavailable during startup: %s", e)
     except Exception as e:
-        logger.error(f"Error during startup: {e}")
-        raise
+        logger.warning("Optional scoring stack initialization skipped: %s", e)
 
     yield
 
@@ -215,26 +225,28 @@ async def general_exception_handler(request: Request, exc: Exception):
 # Include routers
 # Authentication router (no auth required for these endpoints)
 app.include_router(
-    auth.router,
+    auth_router.router,
     prefix="/api/v1",
     tags=["authentication"],
 )
 
 # Protected claims routes (authentication required)
-app.include_router(
-    claims.router,
-    prefix="/api/v1/claims",
-    tags=["claims"],
-    dependencies=[Depends(get_current_user)],  # Require auth for all claims endpoints
-)
+if claims is not None:
+    app.include_router(
+        claims.router,
+        prefix="/api/v1/claims",
+        tags=["claims"],
+        dependencies=[Depends(get_current_user)],  # Require auth for all claims endpoints
+    )
 
 # Batch processing routes (authentication required)
-app.include_router(
-    batch.router,
-    prefix="/api/v1",
-    tags=["batch"],
-    dependencies=[Depends(get_current_user)],  # Require auth for all batch endpoints
-)
+if batch is not None:
+    app.include_router(
+        batch.router,
+        prefix="/api/v1",
+        tags=["batch"],
+        dependencies=[Depends(get_current_user)],  # Require auth for all batch endpoints
+    )
 
 # WebSocket routes (optional authentication)
 app.include_router(
@@ -244,11 +256,12 @@ app.include_router(
 )
 
 # Explainability routes (authentication required)
-app.include_router(
-    explainability.router,
-    tags=["explainability"],
-    dependencies=[Depends(get_current_user)],  # Require auth for all explainability endpoints
-)
+if explainability is not None:
+    app.include_router(
+        explainability.router,
+        tags=["explainability"],
+        dependencies=[Depends(get_current_user)],  # Require auth for all explainability endpoints
+    )
 
 # Additional routers (to be implemented)
 # app.include_router(investigation.router, prefix="/api/v1/investigation", tags=["investigation"])
@@ -339,7 +352,7 @@ async def cache_stats():
 async def invalidate_cache(
     pattern: str = None,
     key: str = None,
-    _current_user: dict = Depends(get_current_user),
+    _current_user = Depends(get_current_user),
 ):
     """
     Invalidate cached data.
@@ -355,7 +368,7 @@ async def invalidate_cache(
     from backend.api.auth import UserRole
 
     # Check permissions (admin can do anything)
-    user_role = _current_user.get("role", UserRole.VIEWER)
+    user_role = getattr(_current_user, "role", UserRole.VIEWER)
     if user_role != UserRole.ADMIN:
         return JSONResponse(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -385,7 +398,7 @@ async def invalidate_cache(
         logger.error(f"Error invalidating cache: {e}")
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"error": str(e)},
+            content={"error": "Cache invalidation failed"},
         )
 
 

@@ -101,7 +101,7 @@ class ConnectionManager:
         self.active_connections: Dict[str, WebSocket] = {}
 
         # Client subscriptions: {client_id: Set[topic]}
-        self.subscriptions: Dict[str, Set[str]] = set()
+        self.subscriptions: Dict[str, Set[str]] = {}
 
         # Topic subscribers: {topic: Set[client_id]}
         self.topic_subscribers: Dict[str, Set[str]] = {}

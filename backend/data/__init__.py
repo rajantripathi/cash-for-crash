@@ -24,16 +24,34 @@ from backend.data.schema import (
     geohash_encode,
 )
 from backend.data.loader import ClaimDataLoader
-from backend.data.preprocessor import (
-    ClaimPreprocessor,
-    PreprocessResult,
-    CleaningStrategy,
-    create_claim_preprocessor,
+from backend.data.insurer_mapping import (
+    InsurerTrainingMapper,
+    MappingConfig,
+    MappingSummary,
+    export_training_claims,
 )
-from backend.data.neo4j_persistence import (
-    Neo4jPersistence,
-    create_neo4j_persistence,
-)
+
+try:
+    from backend.data.preprocessor import (
+        ClaimPreprocessor,
+        PreprocessResult,
+        CleaningStrategy,
+        create_claim_preprocessor,
+    )
+except ModuleNotFoundError:
+    ClaimPreprocessor = None
+    PreprocessResult = None
+    CleaningStrategy = None
+    create_claim_preprocessor = None
+
+try:
+    from backend.data.neo4j_persistence import (
+        Neo4jPersistence,
+        create_neo4j_persistence,
+    )
+except ModuleNotFoundError:
+    Neo4jPersistence = None
+    create_neo4j_persistence = None
 
 __all__ = [
     # Enums
@@ -55,6 +73,10 @@ __all__ = [
     "geohash_encode",
     # Loader
     "ClaimDataLoader",
+    "InsurerTrainingMapper",
+    "MappingConfig",
+    "MappingSummary",
+    "export_training_claims",
     # Preprocessor
     "ClaimPreprocessor",
     "PreprocessResult",

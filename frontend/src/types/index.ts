@@ -87,6 +87,7 @@ export interface WitnessInfo {
 }
 
 export interface ClaimSubmit {
+  claim_id: string;
   policy_number: string;
   claim_date: string;
   claim_type: ClaimType;
@@ -154,16 +155,19 @@ export interface ErrorResponse {
 // Network visualization types
 export interface NetworkNode {
   id: string;
-  type: string;
-  label: string;
+  type?: string;
+  node_type?: string;
+  label?: string;
+  original_id?: string;
   data?: Record<string, any>;
 }
 
 export interface NetworkEdge {
-  id: string;
+  id?: string;
   source: string;
   target: string;
-  type: string;
+  type?: string;
+  edge_type?: string;
   label?: string;
 }
 

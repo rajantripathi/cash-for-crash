@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from asyncio import create_task
 
 from backend.api.routes.auth import get_current_user
+from backend.api.auth import UserRole
 from backend.core.batch_processor import (
     BatchProcessor,
     BatchStatus,
@@ -81,6 +82,7 @@ class BatchItemList(BaseModel):
 
 # Initialize global batch scorer (will be set on startup)
 _batch_scorer: Optional[BatchScorer] = None
+_job_owners: Dict[str, str] = {}
 
 
 def set_batch_scorer(scorer: BatchScorer):
@@ -103,7 +105,7 @@ def get_batch_scorer() -> Optional[BatchScorer]:
 )
 async def submit_batch(
     request: BatchSubmitRequest,
-    _current_user: dict = Depends(get_current_user),
+    _current_user = Depends(get_current_user),
 ) -> BatchSubmitResponse:
     """
     Submit a batch of claims for scoring.
@@ -131,6 +133,7 @@ async def submit_batch(
     try:
         # Submit batch for processing
         job_id = await scorer.score_batch(request.claims)
+        _job_owners[job_id] = _current_user.user_id
 
         # Get initial job status
         job_status = scorer.get_job_status(job_id)
@@ -146,7 +149,21 @@ async def submit_batch(
         logger.error(f"Error submitting batch: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error submitting batch: {str(e)}",
+            detail="Error submitting batch",
+        )
+
+
+def _authorize_batch_job(job_id: str, current_user) -> None:
+    """Authorize access to a batch job by ownership or admin role."""
+    owner_id = _job_owners.get(job_id)
+    if owner_id is None:
+        return
+    if current_user.role == UserRole.ADMIN:
+        return
+    if owner_id != current_user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to access this batch job",
         )
 
 
@@ -162,7 +179,7 @@ async def get_batch_status(
         False,
         description="Include results in response (only available for completed jobs)",
     ),
-    _current_user: dict = Depends(get_current_user),
+    _current_user = Depends(get_current_user),
 ) -> BatchJobResponse:
     """
     Get the status of a batch job.
@@ -190,6 +207,8 @@ async def get_batch_status(
             detail=f"Job {job_id} not found",
         )
 
+    _authorize_batch_job(job_id, _current_user)
+
     # Include results if requested and job is complete
     results = None
     if include_results and job_status["status"] in ["completed", "partial"]:
@@ -216,7 +235,7 @@ async def get_batch_results(
         300,
         description="Maximum time to wait for results (seconds)",
     ),
-    _current_user: dict = Depends(get_current_user),
+    _current_user = Depends(get_current_user),
 ):
     """
     Get results from a batch job.
@@ -263,6 +282,8 @@ async def get_batch_results(
             detail=f"Job {job_id} not found",
         )
 
+    _authorize_batch_job(job_id, _current_user)
+
     # Get results
     results = await scorer.get_results(
         job_id,
@@ -307,7 +328,7 @@ async def get_batch_results(
 )
 async def cancel_batch(
     job_id: str,
-    _current_user: dict = Depends(get_current_user),
+    _current_user = Depends(get_current_user),
 ):
     """
     Cancel a batch job.
@@ -326,6 +347,7 @@ async def cancel_batch(
         )
 
     processor = get_batch_processor()
+    _authorize_batch_job(job_id, _current_user)
     success = processor.cancel_job(job_id)
 
     if not success:
@@ -364,7 +386,7 @@ async def list_batches(
         None,
         description="Filter by status (pending, running, completed, failed, partial, cancelled)",
     ),
-    _current_user: dict = Depends(get_current_user),
+    _current_user = Depends(get_current_user),
 ) -> BatchItemList:
     """
     List batch jobs.
@@ -376,6 +398,9 @@ async def list_batches(
 
     items = []
     for job_id, job in list(processor.jobs.items())[-limit:]:
+        owner_id = _job_owners.get(job_id)
+        if _current_user.role != UserRole.ADMIN and owner_id and owner_id != _current_user.user_id:
+            continue
         if status_filter and job.status.value != status_filter:
             continue
 
@@ -405,7 +430,7 @@ async def list_batches(
 )
 async def delete_batch(
     job_id: str,
-    _current_user: dict = Depends(get_current_user),
+    _current_user = Depends(get_current_user),
 ):
     """
     Delete a batch job.
@@ -421,7 +446,10 @@ async def delete_batch(
             detail=f"Job {job_id} not found",
         )
 
+    _authorize_batch_job(job_id, _current_user)
+
     del processor.jobs[job_id]
+    _job_owners.pop(job_id, None)
 
     return {
         "message": f"Job {job_id} deleted successfully",
@@ -440,7 +468,7 @@ async def cleanup_batches(
         le=168,
         description="Maximum age in hours (1-7 days)",
     ),
-    _current_user: dict = Depends(get_current_user),
+    _current_user = Depends(get_current_user),
 ):
     """
     Clean up old batch jobs.

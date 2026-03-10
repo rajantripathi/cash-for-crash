@@ -23,9 +23,9 @@ from backend.api.auth import (
     create_refresh_token,
     decode_token,
     get_password_hash,
-    require_role,
-    require_permission,
     UserRole,
+    SECRET_KEY,
+    ALGORITHM,
 )
 
 logger = logging.getLogger(__name__)
@@ -120,8 +120,11 @@ async def register(user_data: UserCreate):
     # Hash password
     password_hash = get_password_hash(user_data.password)
 
+    # Public registrations cannot self-assign elevated roles
+    sanitized_user = user_data.model_copy(update={"role": UserRole.VIEWER})
+
     # Create user
-    user = user_store.create_user(user_data, password_hash)
+    user = user_store.create_user(sanitized_user, password_hash)
 
     logger.info(f"New user registered: {user.username}")
     return user
@@ -181,7 +184,7 @@ async def refresh_token(refresh_token: str):
     # Decode refresh token
     try:
         import jwt
-        payload = jwt.decode(refresh_token, user_store.users["admin"]["password_hash"][:32], algorithms=["HS256"])
+        payload = jwt.decode(refresh_token, SECRET_KEY, algorithms=[ALGORITHM])
 
         if payload.get("type") != "refresh":
             raise HTTPException(
@@ -326,8 +329,11 @@ async def create_user(
     # Hash password
     password_hash = get_password_hash(user_data.password)
 
+    # Public registrations cannot self-assign elevated roles
+    sanitized_user = user_data.model_copy(update={"role": UserRole.VIEWER})
+
     # Create user
-    user = user_store.create_user(user_data, password_hash)
+    user = user_store.create_user(sanitized_user, password_hash)
     logger.info(f"Admin {current_user.username} created user: {user.username}")
 
     return user

@@ -67,7 +67,7 @@ def generate_cache_key(prefix: str, identifier: str, *args: Any) -> str:
     """
     # Hash complex arguments to keep keys manageable
     if args:
-        args_hash = hashlib.md5(
+        args_hash = hashlib.sha256(
             json.dumps(args, sort_keys=True, default=str).encode()
         ).hexdigest()[:8]
         return f"{prefix}:{identifier}:{args_hash}"

@@ -39,17 +39,31 @@ class GraphSAGEFraudModel(nn.Module):
         self.num_layers = num_layers
         self.dropout = dropout
 
-        # GraphSAGE layers
-        self.convs = nn.ModuleList()
-        self.convs.append(GraphSAGE(feature_dim, hidden_dim, aggr=aggr))
+        # GraphSAGE model - use the newer API with num_layers
+        # Note: PyG 2.4+ changed the API to accept num_layers directly
+        try:
+            # Try newer API first (PyG >= 2.4)
+            self.sage = GraphSAGE(
+                in_channels=feature_dim,
+                hidden_channels=hidden_dim,
+                num_layers=num_layers,
+                out_channels=hidden_dim,
+                aggr=aggr,
+                dropout=dropout,
+            )
+        except TypeError:
+            # Fallback to older API (PyG < 2.4)
+            from torch_geometric.nn import SAGEConv
+            self.convs = nn.ModuleList()
+            self.convs.append(SAGEConv(feature_dim, hidden_dim, aggr=aggr))
+            for _ in range(num_layers - 1):
+                self.convs.append(SAGEConv(hidden_dim, hidden_dim, aggr=aggr))
 
-        for _ in range(num_layers - 1):
-            self.convs.append(GraphSAGE(hidden_dim, hidden_dim, aggr=aggr))
-
-        # Batch normalization
-        self.batch_norms = nn.ModuleList()
-        for _ in range(num_layers):
-            self.batch_norms.append(nn.BatchNorm1d(hidden_dim))
+            # Batch normalization
+            self.batch_norms = nn.ModuleList()
+            for _ in range(num_layers):
+                self.batch_norms.append(nn.BatchNorm1d(hidden_dim))
+            self.sage = None
 
         # Prediction head
         self.classifier = nn.Sequential(
@@ -78,11 +92,16 @@ class GraphSAGEFraudModel(nn.Module):
             Fraud probabilities for claim nodes
         """
         # GraphSAGE layers
-        for i, (conv, bn) in enumerate(zip(self.convs, self.batch_norms)):
-            x = conv(x, edge_index)
-            x = bn(x)
-            x = F.relu(x)
-            x = F.dropout(x, p=self.dropout, training=self.training)
+        if self.sage is not None:
+            # New API (PyG >= 2.4)
+            x = self.sage(x, edge_index)
+        else:
+            # Old API fallback
+            for i, (conv, bn) in enumerate(zip(self.convs, self.batch_norms)):
+                x = conv(x, edge_index)
+                x = bn(x)
+                x = F.relu(x)
+                x = F.dropout(x, p=self.dropout, training=self.training)
 
         # Extract claim node embeddings if mask provided
         if claim_mask is not None:

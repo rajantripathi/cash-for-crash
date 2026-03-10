@@ -440,10 +440,10 @@ class GraphFeatureExtractor:
             second_order = set()
             for neighbor in list(neighbors_by_type.values()):
                 for n in neighbor:
-                    for _, nn, _ in self.graph.graph.out_edges(n):
+                    for _, nn in self.graph.graph.out_edges(n):
                         if nn != node_idx:
                             second_order.add(nn)
-                    for nn, _, _ in self.graph.graph.in_edges(n):
+                    for nn, _ in self.graph.graph.in_edges(n):
                         if nn != node_idx:
                             second_order.add(nn)
             features["second_order_neighbors"] = float(len(second_order))

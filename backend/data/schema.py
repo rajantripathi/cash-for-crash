@@ -47,7 +47,9 @@ class ClaimType(str, Enum):
 class ClaimStatus(str, Enum):
     """Status of a claim in the system."""
     PENDING = "pending"
+    UNDER_REVIEW = "under_review"
     UNDER_INVESTIGATION = "under_investigation"
+    INVESTIGATING = "investigating"
     APPROVED = "approved"
     DENIED = "denied"
     PAID = "paid"
