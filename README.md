@@ -1,6 +1,20 @@
-# Cash for Crash: Graph-Based Insurance Fraud Detection
+# Cash for Crash - Graph-Based Insurance Fraud Detection
 
-A modern fraud detection system using Graph Neural Networks (GNNs), RAG-powered explainability, and multi-agent investigation workflow.
+Enterprise insurance-fraud detection prototype combining graph analytics, GNN-based risk scoring, retrieval-grounded explanations, and an investigation workflow.
+
+The project is designed around a realistic claims-intelligence pattern: model the relationships between claims, drivers, vehicles, locations, repair shops, and witnesses; score suspicious graph patterns; then generate an evidence-backed investigation summary for a human fraud analyst.
+
+## Enterprise Relevance
+
+- Graph-first modelling for connected insurance entities and implicit relationships
+- GNN-oriented fraud scoring for network-aware risk signals
+- RAG layer for explanation from historical cases and policy notes
+- Multi-agent workflow for analyst-style investigation handoff
+- API-first architecture suitable for integration with claims platforms
+
+## Scope
+
+This is a technical prototype, not a regulated fraud decisioning product. A production deployment would require real claims data integration, calibrated thresholds, model-risk review, privacy impact assessment, monitoring, and human approval before adverse action.
 
 ## Architecture
 
@@ -31,12 +45,12 @@ A modern fraud detection system using Graph Neural Networks (GNNs), RAG-powered 
 
 ## Features
 
-- **GNN-based Fraud Detection**: GraphSAGE/GAT models for network-aware fraud scoring
-- **Implicit Link Discovery**: Detect hidden connections between entities
-- **RAG-Powered Explainability**: Contextual explanations from historical cases
-- **Multi-Agent Investigation**: Automated dossier generation
-- **Real-time Processing**: <500ms latency per claim
-- **Privacy-First**: GDPR/CCPA compliant by design
+- **GNN-based fraud detection**: GraphSAGE/GAT-oriented models for network-aware fraud scoring
+- **Implicit link discovery**: Hidden connections between claims, entities, locations, and repair networks
+- **RAG-powered explainability**: Contextual explanations from historical case notes and policy evidence
+- **Multi-agent investigation**: Automated dossier generation for analyst review
+- **Interactive processing path**: API and WebSocket flow for prototype claim scoring and investigation updates
+- **Privacy-aware data model**: Hashed identifiers and separation of raw entity attributes from graph features
 
 ## Quick Start
 
@@ -59,7 +73,7 @@ pip install -r requirements.txt
 docker run -d \
   --name neo4j \
   -p 7474:7474 -p 7687:7687 \
-  -e NEO4J_AUTH=neo4j/ghost123 \
+  -e NEO4J_AUTH=neo4j/change_me \
   neo4j:5.15-community
 
 # Start ChromaDB
