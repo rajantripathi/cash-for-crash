@@ -1,5 +1,18 @@
 # Cash for Crash - Graph-Based Insurance Fraud Detection
 
+<!-- badges-start -->
+![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)
+![Python](https://img.shields.io/badge/python-3.11-blue.svg)
+![Last Commit](https://img.shields.io/github/last-commit/rajantripathi/cash-for-crash)
+![Stars](https://img.shields.io/github/stars/rajantripathi/cash-for-crash?style=social)
+![Issues](https://img.shields.io/github/issues/rajantripathi/cash-for-crash)
+![Code Style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)
+![gnn](https://img.shields.io/badge/gnn-informational.svg)
+![fraud-detection](https://img.shields.io/badge/fraud--detection-informational.svg)
+![multi-agent](https://img.shields.io/badge/multi--agent-informational.svg)
+<!-- badges-end -->
+
+
 Enterprise insurance-fraud detection prototype combining graph analytics, GNN-based risk scoring, retrieval-grounded explanations, and an investigation workflow.
 
 The project is designed around a realistic claims-intelligence pattern: model the relationships between claims, drivers, vehicles, locations, repair shops, and witnesses; score suspicious graph patterns; then generate an evidence-backed investigation summary for a human fraud analyst.
