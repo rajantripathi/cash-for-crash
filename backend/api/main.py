@@ -24,6 +24,7 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.api.schemas.claim import HealthResponse, ErrorResponse
+from backend.api.auth import require_initial_admin
 from backend.api.routes.auth import get_current_user, get_optional_user
 import backend.api.routes.auth as auth_router
 import backend.api.routes.websocket as ws_router
@@ -94,6 +95,7 @@ async def lifespan(app: FastAPI):
     # Startup
     logger.info("Starting Ghost Network API...")
     logger.info(f"Version: {API_VERSION}")
+    require_initial_admin()
 
     # Initialize components needed for lightweight API startup first.
     from backend.core.cache import init_cache

@@ -329,11 +329,8 @@ async def create_user(
     # Hash password
     password_hash = get_password_hash(user_data.password)
 
-    # Public registrations cannot self-assign elevated roles
-    sanitized_user = user_data.model_copy(update={"role": UserRole.VIEWER})
-
     # Create user
-    user = user_store.create_user(sanitized_user, password_hash)
+    user = user_store.create_user(user_data, password_hash)
     logger.info(f"Admin {current_user.username} created user: {user.username}")
 
     return user

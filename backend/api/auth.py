@@ -311,7 +311,7 @@ class InMemoryUserStore:
             admin_password_hash = get_password_hash(bootstrap_admin_password)
             self.users["admin"] = {
                 "user_id": "admin",
-                "email": os.getenv("BOOTSTRAP_ADMIN_EMAIL", "admin@ghostnetwork.local"),
+                "email": os.getenv("BOOTSTRAP_ADMIN_EMAIL", "admin@example.com"),
                 "username": "admin",
                 "full_name": "System Administrator",
                 "password_hash": admin_password_hash,
@@ -335,6 +335,14 @@ class InMemoryUserStore:
             if user_data["user_id"] == user_id:
                 return User(**user_data)
         return None
+
+    def has_admin(self) -> bool:
+        """Return whether the store contains an active administrator."""
+        return any(
+            user_data.get("role") == UserRole.ADMIN
+            and user_data.get("is_active", True)
+            for user_data in self.users.values()
+        )
 
     def create_user(self, user_data: UserCreate, password_hash: str) -> User:
         """Create a new user."""
@@ -402,6 +410,15 @@ class InMemoryUserStore:
 
 # Global user store instance
 user_store = InMemoryUserStore()
+
+
+def require_initial_admin(store: InMemoryUserStore = user_store) -> None:
+    """Fail startup when the application has no recoverable admin account."""
+    if not store.has_admin():
+        raise RuntimeError(
+            "No active admin account is configured. "
+            "Set BOOTSTRAP_ADMIN_PASSWORD before starting the API."
+        )
 
 if not SECRET_KEY:
     SECRET_KEY = os.urandom(32).hex()
